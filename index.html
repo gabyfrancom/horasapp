@@ -243,6 +243,7 @@ select.input{appearance:none;background-image:url("data:image/svg+xml;utf8,<svg 
 .divider{height:1px;background:var(--line);margin:14px 0;}
 .tag{font-size:11px;font-weight:700;padding:2px 8px;border-radius:8px;background:var(--surface2);color:var(--muted);}
 </style>
+<base target="_blank">
 </head>
 <body>
 <div id="app">
@@ -1649,7 +1650,7 @@ function abrirFormEtt(ett=null){
       <button type="button" class="btn ghost sm" id="addConceptoHora">＋ Añadir concepto</button>
     </div></details>
     <details class="acc"><summary>📉 Deducciones propias de esta ETT (Seg. Social + IRPF) <span class="arrow">▾</span></summary><div class="acc-body">
-      <div class="hint">Porcentajes a cuenta del trabajador para ESTA ETT. Déjalos vacíos para heredar los globales (mostrados como referencia). TUETT no lleva IRPF; Eurofirms puede llevarlo.</div>
+      <div class="hint">Porcentajes a cuenta del trabajador para ESTA ETT. Déjalos vacíos para heredar los globales (mostrados como referencia). El recibo TUETT (convenio sep-2026) lleva IRPF 2%; Eurofirms puede llevar otro tipo.</div>
       <div class="grid2">
         <div class="field"><label>Contingencias comunes %</label><input type="number" step="0.01" class="input ded-cfg" data-ded="contingenciasComunes" placeholder="global: ${gph('contingenciasComunes')}" value="${dv('contingenciasComunes')}"></div>
         <div class="field"><label>Desempleo %</label><input type="number" step="0.01" class="input ded-cfg" data-ded="desempleo" placeholder="global: ${gph('desempleo')}" value="${dv('desempleo')}"></div>
@@ -1670,22 +1671,23 @@ function abrirFormEtt(ett=null){
   $("#addComplemento").onclick=()=>$("#ettComplementos").insertAdjacentHTML("beforeend",filaConcepto());
   $("#addDescuento").onclick=()=>$("#ettDescuentos").insertAdjacentHTML("beforeend",filaConcepto());
   $("#addConceptoHora").onclick=()=>$("#ettConceptosHora").insertAdjacentHTML("beforeend",filaConceptoHora());
-  // Plantilla del recibo TUETT: conceptos €/hora + deducciones (sin IRPF)
+  // Plantilla del recibo TUETT: conceptos €/hora + deducciones (vigente desde sep-2026)
   $("#plantillaTuett").onclick=()=>{
     const PLANTILLA_TUETT=[
-      {nombre:"Salario base",valor:7.6476,cotiza:true},
-      {nombre:"Prorrata pagas extras",valor:1.3825,cotiza:true},
-      {nombre:"PP vacaciones no disfrutadas",valor:0.6951,cotiza:true},
-      {nombre:"Plus transporte",valor:0.4601,cotiza:true},
-      {nombre:"Bolsa de vacaciones",valor:0.7520,cotiza:true},
-      {nombre:"Plus mantenimiento ropa",valor:0.2027,cotiza:true},
+      {nombre:"Salario base",valor:7.6358,cotiza:true},
+      {nombre:"Prorrata pagas extras",valor:1.5624,cotiza:true},
+      {nombre:"PP vacaciones no disfrutadas",valor:0.7856,cotiza:true},
+      {nombre:"Complemento/Mejora",valor:1.0135,cotiza:true},
+      {nombre:"Plus transporte",valor:0.5200,cotiza:true},
+      {nombre:"Bolsa de vacaciones",valor:0.8435,cotiza:true},
+      {nombre:"Plus mantenimiento ropa",valor:0.2291,cotiza:true},
     ];
     $("#ettConceptosHora").innerHTML=PLANTILLA_TUETT.map(filaConceptoHora).join('');
     const setDed=(k,v)=>{const el=$(`.ded-cfg[data-ded="${k}"]`); if(el) el.value=v;};
-    setDed("contingenciasComunes",4.70); setDed("desempleo",1.55); setDed("formacion",0.10); setDed("mei",0.15); setDed("irpf",0);
+    setDed("contingenciasComunes",4.70); setDed("desempleo",1.55); setDed("formacion",0.10); setDed("mei",0.15); setDed("irpf",2.00);
     $("#dedPropia").checked=true;
     const modoSel=$("#eModo"); if(modoSel) modoSel.value="semanal"; // TUETT liquida por semana/contrato
-    toast("Plantilla TUETT cargada (modo semanal). Revisa y guarda ✓","ok");
+    toast("Plantilla TUETT cargada (convenio sep-2026 · modo semanal). Revisa y guarda ✓","ok");
   };
   $("#modal-root").addEventListener("click",e=>{
     if(e.target.classList&&e.target.classList.contains("cn-del")) e.target.closest(".concepto-fila")?.remove();
