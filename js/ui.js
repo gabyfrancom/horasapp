@@ -122,16 +122,30 @@ function cambiarTurnoDia(iso, j, t, precio) {
 }
 
 /* ---- editor de jornada ---- */
+/* si hay dos servicios con la misma ETT y nombre, se distinguen por centro, precio y jornadas */
+function etiquetaServicio(s) {
+  const k = x => x.ettId + "|" + (x.nombre || "").trim().toLowerCase(), base = `${getEtt(s.ettId)?.nombre || ""} · ${s.nombre}`;
+  if (S.servicios.filter(x => k(x) === k(s)).length < 2) return base;
+  const n = S.jornadas.filter(j => j.servicioId === s.id).length, h = getHotel(s.hotelId)?.nombre.trim();
+  return `${base} (${[h, fmtNum(tarifaEfectiva(s, s.ettId, hoyISO()).n) + " €/h", n + (n === 1 ? " jornada" : " jornadas")].filter(Boolean).join(", ")})`;
+}
+/* crear servicio (o ETT + su servicio) desde la jornada: al guardar o cancelar se vuelve a la jornada con lo que ya estaba escrito */
+function crearDesdeJornada(que) {
+  leerEditor(); const { j, base } = ui.ed;
+  const volver = s => abrirEditor(j, base.fecha, s ? { ...base, servicioId: s.id, ettId: s.ettId, hotelId: s.hotelId || null } : base);
+  const servicio = ettId => editarServicio(null, { ettId, listo: volver, cancelar: () => volver() });
+  if (que === "__ett") editarEtt(null, { listo: e => servicio(e.id), cancelar: () => volver() }); else servicio(base.ettId);
+}
 function abrirEditor(j, iso, preset) {
   const nueva = !j; const base = j ? { ...j } : jornadaNuevaDia(iso);
   if (preset) Object.assign(base, preset);
   const s = servicioDefecto();
-  const optsServ = S.servicios.map(x => `<option value="${x.id}"${x.id === base.servicioId ? " selected" : ""}>${esc(getEtt(x.ettId)?.nombre || "")} · ${esc(x.nombre)}</option>`).join("");
+  const optsServ = S.servicios.map(x => `<option value="${x.id}"${x.id === base.servicioId ? " selected" : ""}>${esc(etiquetaServicio(x))}</option>`).join("");
   const t = turnoDeJornada(base);
   modal(nueva ? `Nueva jornada · ${fechaDMY(base.fecha)}` : `Jornada · ${DIAS[parseISO(base.fecha).getDay()]} ${fechaDMY(base.fecha)}`, `
   <div class="form" id="ed">
     <label>Fecha<input type="date" data-f="fecha" value="${base.fecha}"></label>
-    <label>Servicio / ETT<select data-f="servicioId">${optsServ}</select></label>
+    <label>Servicio / ETT<select data-f="servicioId">${getServ(base.servicioId) ? "" : `<option value="">Elige o crea uno</option>`}${optsServ}<optgroup label="Crear">${S.etts.length ? `<option value="__serv">＋ Nuevo servicio…</option>` : ""}<option value="__ett">＋ Nueva ETT y su servicio…</option></optgroup></select></label>
     <label>Turno<select data-f="turno"><option value="">Horario propio</option>${S.turnos.map(x => `<option value="${x.id}"${t && t.id === x.id ? " selected" : ""}>${esc(turnoEtiqueta(x))}</option>`).join("")}</select></label>
     <div class="g4"><label>Entrada 1<input type="time" data-f="horaEntrada" value="${base.horaEntrada || ""}"></label><label>Salida 1<input type="time" data-f="horaSalida" value="${base.horaSalida || ""}"></label>
     <label>Entrada 2<input type="time" data-f="horaEntrada2" value="${base.horaEntrada2 || ""}"></label><label>Salida 2<input type="time" data-f="horaSalida2" value="${base.horaSalida2 || ""}"></label></div>

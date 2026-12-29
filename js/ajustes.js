@@ -76,7 +76,8 @@ function leerTurno() {
 }
 
 /* ---------- ETT ---------- */
-function editarEtt(id) {
+function editarEtt(id, vuelta) {   // vuelta: { listo(ett), cancelar() } si se abre desde la jornada
+  ui.vueltaEtt = vuelta || null;
   const e = id ? getEtt(id) : null;
   ui.ee = e ? JSON.parse(JSON.stringify(e)) : { id: null, nombre: "", contacto: "", color: COLORES[S.etts.length % COLORES.length], activa: true, puesto: S.config.puesto || "Camarero", conceptos: [], deducciones: null, modoLiquidacion: "semanal", cif: "", email: "", telefono: "", observaciones: "" };
   pintarEtt();
@@ -92,7 +93,7 @@ function pintarEtt() {
     <button class="btn ghost" data-act="ee-add">＋ Añadir complemento</button>
     <h4>Deducciones del trabajador (%) <small>vacío = global</small></h4>
     <div class="g5">${DED_ITEMS.map(([k, n]) => `<label>${n}<input type="number" step="0.01" data-dd="${k}" value="${d[k] ?? ""}" placeholder="${fmtNum(S.config[k])}"></label>`).join("")}</div>
-    <div class="row end"><button class="btn" data-act="ee-guardar">Guardar ETT</button></div></div>`);
+    <div class="row end"><button class="btn" data-act="ee-guardar">${ui.vueltaEtt ? "Guardar y crear su servicio" : "Guardar ETT"}</button></div></div>`, ui.vueltaEtt?.cancelar);
 }
 function leerEtt() {
   const e = ui.ee, r = $("#ee");
@@ -109,8 +110,9 @@ function editarHotel(id) {
     <label>ETT<select data-h="ettId">${S.etts.map(e => `<option value="${e.id}"${e.id === w.ettId ? " selected" : ""}>${esc(e.nombre)}</option>`).join("")}</select></label><label>Color<input type="color" data-h="color" value="${w.color}"></label>
     <div class="row end"><button class="btn" data-act="hotel-guardar" data-id="${id || ""}">Guardar</button></div></div>`);
 }
-function editarServicio(id) {
-  const s = id ? getServ(id) : null, w = s || { nombre: "", ettId: S.etts[0]?.id, hotelId: null, color: COLORES[S.servicios.length % COLORES.length] };
+function editarServicio(id, vuelta) {   // vuelta: { ettId, listo(servicio), cancelar() } si se abre desde la jornada
+  ui.vueltaServ = vuelta || null;
+  const s = id ? getServ(id) : null, w = s || { nombre: "", ettId: vuelta?.ettId || S.etts[0]?.id, hotelId: null, color: COLORES[S.servicios.length % COLORES.length] };
   const tar = s ? tarifaEfectiva(s, s.ettId, hoyISO()).n : num(S.config.valorHora);
   modal(s ? "Servicio" : "Nuevo servicio", `<div class="form" id="es"><label>Nombre<input type="text" data-s="nombre" value="${esc(w.nombre)}"></label>
     <label>ETT<select data-s="ettId">${S.etts.map(e => `<option value="${e.id}"${e.id === w.ettId ? " selected" : ""}>${esc(e.nombre)}</option>`).join("")}</select></label>
@@ -119,7 +121,7 @@ function editarServicio(id) {
     <label>Tarifa normal (€/hora)<input type="number" step="0.001" data-s="tarifa" value="${tar}"></label>
     <p class="hint">Si cambias la tarifa se guarda como una subida desde hoy; las jornadas anteriores conservan la suya.</p>
     <label class="chk"><input type="checkbox" data-s="defecto" ${s && s.id === servicioDefecto()?.id ? "checked" : ""}> Servicio por defecto al elegir un turno</label>
-    <div class="row end"><button class="btn" data-act="serv-guardar" data-id="${id || ""}">Guardar</button></div></div>`);
+    <div class="row end"><button class="btn" data-act="serv-guardar" data-id="${id || ""}">Guardar</button></div></div>`, vuelta?.cancelar);
 }
 
 /* ---------- seguridad: PIN + huella (compatible con la v1) ---------- */
@@ -307,7 +309,7 @@ const ACT = {
   "ee-guardar"() {
     leerEtt(); const e = ui.ee; if (!e.nombre.trim()) return toast("Pon un nombre", "err");
     if (e.id) { const i = S.etts.findIndex(x => x.id === e.id); S.etts[i] = e; } else { e.id = uid(); S.etts.push(e); }
-    S.jornadas.forEach(recalcular); guardar(); cerrarModal(); render(); toast("ETT guardada", "ok");
+    S.jornadas.forEach(recalcular); const v = ui.vueltaEtt; ui.vueltaEtt = null; guardar(); cerrarModal(); render(); toast("ETT guardada", "ok"); v && v.listo(e);
   },
   "hotel-ed"(a) { editarHotel(a.dataset.id || null); },
   "hotel-guardar"(a) {
@@ -319,17 +321,18 @@ const ACT = {
   "serv-ed"(a) { editarServicio(a.dataset.id || null); },
   "serv-guardar"(a) {
     const r = $("#es"), g = f => $(`[data-s="${f}"]`, r); if (!g("nombre").value.trim()) return toast("Pon un nombre", "err");
-    const tarifa = num(g("tarifa").value), s = a.dataset.id ? getServ(a.dataset.id) : null;
+    const tarifa = num(g("tarifa").value); let s = a.dataset.id ? getServ(a.dataset.id) : null;
     const d = { nombre: g("nombre").value.trim(), ettId: g("ettId").value, hotelId: g("hotelId").value || null, tipo: g("tipo").value };
     if (s) {
       Object.assign(s, d);
       if (Math.abs(tarifa - tarifaEfectiva(s, s.ettId, hoyISO()).n) > 0.0005) { s.historialTarifas = s.historialTarifas || []; s.historialTarifas.push({ desde: hoyISO(), tarifaNormal: tarifa, tarifaNocturna: 0, tarifaFestiva: 0, tarifaExtra: 0, plusTransporte: 0, plusDesplazamiento: 0, tarifasPorEtt: {} }); s.tarifaNormal = tarifa; }
     } else {
       const n = { id: uid(), color: COLORES[S.servicios.length % COLORES.length], activo: true, responsable: "", tarifaNormal: tarifa, tarifaNocturna: 0, tarifaFestiva: 0, tarifaExtra: 0, plusTransporte: 0, plusDesplazamiento: 0, tarifasPorEtt: {}, computaNomina: true, requiereValidacion: false, historialTarifas: [{ desde: "2000-01-01", tarifaNormal: tarifa, tarifaNocturna: 0, tarifaFestiva: 0, tarifaExtra: 0, plusTransporte: 0, plusDesplazamiento: 0, tarifasPorEtt: {} }], ...d };
-      S.servicios.push(n); if (g("defecto").checked) S.config.servicioDefectoId = n.id;
+      S.servicios.push(n); s = n;
     }
-    if (s && g("defecto").checked) S.config.servicioDefectoId = s.id;
-    S.jornadas.forEach(recalcular); guardar(); cerrarModal(); render();
+    if (g("defecto").checked) S.config.servicioDefectoId = s.id;
+    const v = ui.vueltaServ; ui.vueltaServ = null;
+    S.jornadas.forEach(recalcular); guardar(); cerrarModal(); render(); if (v) { toast("Servicio guardado: ya está elegido en la jornada", "ok"); v.listo(s); }
   },
   "rev-accion"(a) {
     const x = ui.auditCache[+a.dataset.i]?.accion; if (!x) return;
@@ -386,6 +389,7 @@ function iniciarEventos() {
     }
     if (t.id === "file-imp" && t.files[0]) { importarArchivo(t.files[0]); t.value = ""; }
     if (t.closest("#ed")) {
+      if (t.dataset.f === "servicioId" && t.value.startsWith("__")) return crearDesdeJornada(t.value);
       if (t.dataset.f === "turno") { const tt = getTurno(t.value); if (tt) { const b = ui.ed.base; aplicarTurno(b, tt); [["horaEntrada", b.horaEntrada], ["horaSalida", b.horaSalida], ["horaEntrada2", b.horaEntrada2], ["horaSalida2", b.horaSalida2], ["descanso", b.descanso]].forEach(([f, v]) => { $(`[data-f="${f}"]`, $("#ed")).value = v || (f === "descanso" ? 0 : ""); }); } }
       ui.ed.calc();
     }
