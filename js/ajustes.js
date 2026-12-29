@@ -264,7 +264,13 @@ const ACT = {
     if (nueva) S.jornadas.push(real);
     guardar(); cerrarModal(); render(); toast("Jornada guardada", "ok"); avisarJornada(real);
   },
-  "ed-borrar"() { const j = ui.ed.j; confirmar("¿Eliminar esta jornada?", () => { S.jornadas = S.jornadas.filter(x => x.id !== j.id); const n = getNomina(j.nominaId); if (n) { n.jornadaIds = n.jornadaIds.filter(i => i !== j.id); resolverNomina(n); } guardar(); cerrarModal(); render(); }, "Eliminar"); },
+  "ed-borrar"() { const j = ui.ed.j; confirmar("¿Eliminar esta jornada?", () => { cerrarModal(); eliminarJornada(j); }, "Eliminar"); },
+  "dia-borrar"(a) {
+    const j = getJornada(a.dataset.id); if (!j) return;
+    const t = turnoDeJornada(j), que = t ? turnoEtiqueta(t) : tramosDe(j).map(([x, y]) => hCorta(x) + "-" + hCorta(y)).join(" / ") || fmtNum(j.horasTotales) + " h", otros = jornadasDia(j.fecha).length - 1;
+    confirmar(`¿Eliminar <b>${esc(que)}</b> del ${DIAS[parseISO(j.fecha).getDay()].toLowerCase()} ${fechaDMY(j.fecha)}?<br><small>${esc(getEtt(j.ettId)?.nombre || "")} · ${esc(nombreCentro(j))}.${otros ? ` ${otros === 1 ? "El otro turno" : "Los otros turnos"} de ese día no se toca${otros === 1 ? "" : "n"}.` : ""}${j.nominaId ? " Está en una nómina registrada: el importe de la nómina no cambia." : ""}</small>`,
+      () => { eliminarJornada(j); toast("Turno eliminado", "ok"); }, "Eliminar");
+  },
   "ed-como-turno"() {
     leerEditor(); const b = ui.ed.base, tr = tramosDe(b); if (!tr.length) return toast("Indica primero el horario", "err");
     const ed = ui.ed;

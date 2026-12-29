@@ -7,7 +7,7 @@
 const STORAGE_KEY = "horasapp_pro_v1";           // misma clave que la v1: los datos existentes se migran solos
 const BACKUP_PRE_V2 = "horasapp_pro_v1_pre_v2";  // copia de seguridad previa a la migración
 const SCHEMA = 2;
-const APP_VERSION = "2.4.2";
+const APP_VERSION = "2.4.3";
 
 const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const DIAS = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];

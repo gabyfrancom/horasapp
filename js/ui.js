@@ -60,8 +60,14 @@ function filaDia(iso, j, multi) {
     <div class="dia-m"><select class="turno-sel${t ? " t-" + t.tipo : ""}" data-fecha="${iso}" ${j ? `data-jid="${j.id}"` : ""} aria-label="Turno del ${fechaDMY(iso)}">${opcionesTurno(j)}</select>
       ${sub ? `<small>${sub}${j && j.estadoCobro === "Cobrada" ? ' · <span class="ok">cobrada ✓</span>' : ""}</small>` : ""}</div>
     <div class="dia-n">${j ? `<b>${fmtNum(j.horasTotales)} h</b><span>${money(j.brutoEstimado)}</span>` : ""}${lv && lv !== "info" ? `<button class="incb ${lv}" data-act="ver-inc" data-id="${j.id}" title="${esc(inc.map(x => x.txt).join(" · "))}">${lv === "error" ? "⛔" : "⚠️"} ${inc.length}</button>` : ""}</div>
-    ${!multi && j ? `<button class="mini" data-act="nueva-dia" data-fecha="${iso}" title="Añadir otra jornada este día" aria-label="Añadir otra jornada">＋</button>` : ""}
+    ${j ? `<div class="dia-a"><button class="mini del" data-act="dia-borrar" data-id="${j.id}" title="Eliminar este turno del día" aria-label="Eliminar el turno del ${fechaDMY(iso)}">🗑</button>` : ""}${!multi && j ? `<button class="mini" data-act="nueva-dia" data-fecha="${iso}" title="Añadir otra jornada este día" aria-label="Añadir otra jornada">＋</button>` : ""}${j ? "</div>" : ""}
   </div>`;
+}
+/* quita una sola jornada; el turno guardado y las demás jornadas del día no se tocan */
+function eliminarJornada(j) {
+  S.jornadas = S.jornadas.filter(x => x.id !== j.id);
+  const n = getNomina(j.nominaId); if (n) { n.jornadaIds = n.jornadaIds.filter(i => i !== j.id); resolverNomina(n); }
+  guardar(); render();
 }
 function chipNominaSemana(js) {
   if (!js.length) return "";

@@ -110,3 +110,5 @@ table.t{font-size:12px}table.t th,table.t td{padding:6px 5px}
 
 table.cot td:nth-child(n+2){text-align:right;white-space:nowrap}table.cot tr.mal td{background:#ffb02014}table.cot tr.mal td:last-child{color:var(--warn);font-weight:600}
 table.cot{font-size:12px}table.cot th,table.cot td{padding:6px 5px}table.cot td:first-child{white-space:normal}
+.dia-a{display:flex;flex-direction:column;gap:4px;align-items:center}.mini.del{color:#ff5c7a;font-size:13px}
+@media(max-width:380px){.dia .mini.del{display:block}}
