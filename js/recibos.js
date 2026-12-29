@@ -88,7 +88,7 @@ const normN = s => String(s || "").toLowerCase().normalize("NFD").replace(/[̀-�
 function cotejarRecibo(n, R) {
   resolverNomina(n); const filas = []; const f = (concepto, rec, app, tipo) => filas.push({ concepto, rec, app, dif: rec != null && app != null ? r2(app - rec) : null, tipo });
   if (R.periodo) filas.push({ concepto: "Período", rec: `${fechaCorta(R.periodo.desde)} – ${fechaCorta(R.periodo.hasta)}`, app: `${fechaCorta(n.desde)} – ${fechaCorta(n.hasta)}`, dif: R.periodo.desde === n.desde && R.periodo.hasta === n.hasta ? 0 : 1, tipo: "txt" });
-  f("Horas pagadas", R.horas, num(n.horasPagadas), "h");
+  if (!n.contratoId) f("Horas pagadas", R.horas, num(n.horasPagadas), "h");
   const usadas = new Set();
   R.lineas.forEach(x => { const k = normN(x.nombre), i = n.lineas.findIndex((l, ix) => !usadas.has(ix) && normN(l.nombre) === k); if (i >= 0) usadas.add(i); f(x.nombre, x.importe, i >= 0 ? num(n.lineas[i].importe) : null, "€"); });
   n.lineas.forEach((l, i) => { if (!usadas.has(i)) f(l.nombre + " (solo en la app)", 0, num(l.importe), "€"); });
@@ -114,8 +114,8 @@ async function cotejarAdjunto(nid, aid) {
   modal(`Cotejo del recibo · ${rangoTxt(n.desde, n.hasta)}`, `
     <div class="alert ${nMal ? "warn" : "ok"}">${nMal ? `Hay <b>${nMal}</b> diferencia(s) entre el recibo y lo que calcula la app.` : "✅ El recibo coincide con la app al céntimo (complementos y deducciones)."}</div>
     ${tablaCotejo(filas)}
-    ${nMal ? `<p class="hint">«Aplicar» pone en esta nómina los complementos, deducciones y líquido del recibo. «Aplicar y actualizar la ETT» además recalcula los €/hora de los complementos y los % de deducciones de ${esc(getEtt(n.ettId)?.nombre || "la ETT")} para las próximas nóminas.</p>` : ""}
-    <div class="row end"><button class="btn ghost" data-act="rec-volver" data-id="${nid}">Volver</button>${nMal ? `<button class="btn ghost" data-act="rec-aplicar" data-ett="0">Aplicar a esta nómina</button><button class="btn" data-act="rec-aplicar" data-ett="1">Aplicar y actualizar la ETT</button>` : `<button class="btn" data-act="rec-ok" data-id="${nid}">Marcar como verificada</button>`}</div>`);
+    ${nMal ? `<p class="hint">«Aplicar» pone en esta nómina los complementos, deducciones y líquido del recibo.${n.contratoId ? "</p>" : ` «Aplicar y actualizar la ETT» además recalcula los €/hora de los complementos y los % de deducciones de ${esc(getEtt(n.ettId)?.nombre || "la ETT")} para las próximas nóminas.</p>`}` : ""}
+    <div class="row end"><button class="btn ghost" data-act="rec-volver" data-id="${nid}">Volver</button>${nMal ? `<button class="btn ghost" data-act="rec-aplicar" data-ett="0">Aplicar a esta nómina</button>${n.contratoId ? "" : `<button class="btn" data-act="rec-aplicar" data-ett="1">Aplicar y actualizar la ETT</button>`}` : `<button class="btn" data-act="rec-ok" data-id="${nid}">Marcar como verificada</button>`}</div>`);
 }
 function aplicarRecibo(conEtt) {
   const { nid, R } = ui.cot, n = getNomina(nid); if (!n) return;

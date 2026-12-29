@@ -270,14 +270,17 @@ const ACT = {
   },
   "ver-nomina"(a) { verNomina(a.dataset.id); },
   "nueva-nomina"() { editarNomina(null, {}); },
-  "nueva-nomina-sem"(a) { const s = semanaDe(a.dataset.fecha); editarNomina(null, { ettId: a.dataset.ett, desde: s.desde, hasta: s.hasta }); },
+  "nueva-nomina-sem"(a) { if (a.dataset.ct) return editarNomina(null, { contratoId: a.dataset.ct, desde: a.dataset.fecha }); const s = semanaDe(a.dataset.fecha); editarNomina(null, { ettId: a.dataset.ett, desde: s.desde, hasta: s.hasta }); },
   "nom-editar"(a) { editarNomina(a.dataset.id); },
   "nom-borrar"(a) { confirmar("¿Eliminar esta nómina? Las jornadas volverán a quedar sin nómina.", () => { borrarNomina(a.dataset.id); guardar(); cerrarModal(); render(); }, "Eliminar"); },
-  "nf-recalc"() { leerNominaForm(); autoNomina(false); pintarNomina(); },
+  "nf-recalc"() { leerNominaForm(); autoNomina(!!ui.nf.contratoId); pintarNomina(); },
+  "nf-add"() { leerNominaForm(); ui.nf.lineas.push({ nombre: "Nuevo complemento", importe: 0, cotiza: true }); pintarNomina(); },
+  "nf-del"(a) { leerNominaForm(); ui.nf.lineas.splice(+a.dataset.i, 1); pintarNomina(); },
   "nf-guardar"() {
     leerNominaForm(); const nf = ui.nf;
     if (nf.hasta < nf.desde) return toast("La fecha final es anterior a la inicial", "err");
-    if (!nf.jornadaIds.length) return toast("No hay jornadas sin nómina en ese período", "err");
+    if (nf.contratoId) { if (S.nominas.some(n => n.id !== nf.id && n.contratoId === nf.contratoId && mesDe(n.desde) === mesDe(nf.desde))) return toast("Ya hay una nómina de este contrato en ese mes: edítala", "err"); }
+    else if (!nf.jornadaIds.length) return toast("No hay jornadas por horas sin nómina en ese período", "err");
     resolverNomina(nf);
     if (nf.id) { const i = S.nominas.findIndex(n => n.id === nf.id); S.jornadas.forEach(j => { if (j.nominaId === nf.id) { j.nominaId = null; j.pagoId = null; } }); S.nominas[i] = nf; }
     else { nf.id = uid(); nf.createdAt = new Date().toISOString(); S.nominas.push(nf); }
@@ -329,7 +332,7 @@ const ACT = {
   "rev-accion"(a) {
     const x = ui.auditCache[+a.dataset.i]?.accion; if (!x) return;
     if (x.t === "nomina") verNomina(x.id); else if (x.t === "jornada") abrirEditor(getJornada(x.id));
-    else if (x.t === "nueva-nomina") editarNomina(null, { ettId: x.ett, desde: x.desde, hasta: x.hasta });
+    else if (x.t === "nueva-nomina") editarNomina(null, { ettId: x.ett, contratoId: x.ct, desde: x.desde, hasta: x.hasta });
     else if (x.t === "contrato") editarContrato(x.id); else if (x.t === "contrato-nuevo") editarContrato(null, { ettId: x.ett }); else if (x.t === "sss") verCotejoSSS();
     else if (x.t === "aplicar-turno") { const j = getJornada(x.id); aplicarTurno(j, getTurno(x.turno)); recalcular(j); guardar(); render(); toast("Turno P aplicado", "ok"); }
   },
@@ -353,7 +356,7 @@ const ACT = {
 function leerNominaForm() {
   const nf = ui.nf, r = $("#nf"); if (!r) return;
   $$("[data-n]", r).forEach(i => { const k = i.dataset.n; nf[k] = ["horasPagadas"].includes(k) ? num(i.value) : k === "liquidoReal" ? (i.value === "" ? null : num(i.value)) : i.value; });
-  nf.lineas.forEach((l, i) => l.importe = num($(`[data-l="${i}"]`, r)?.value));
+  nf.lineas.forEach((l, i) => { l.importe = num($(`[data-l="${i}"]`, r)?.value); l.nombre = $(`[data-ln="${i}"]`, r)?.value.trim() || l.nombre; l.cotiza = $(`[data-lc="${i}"]`, r)?.checked !== false; });
   nf.dedPct = {}; $$("[data-d]", r).forEach(i => nf.dedPct[i.dataset.d] = num(i.value));
 }
 
@@ -374,6 +377,7 @@ function iniciarEventos() {
     if (t.closest("#nf")) { // cambios en el formulario de nómina
       const nf = ui.nf; const antes = { e: nf.ettId, d: nf.desde, h: nf.hasta, hp: nf.horasPagadas };
       leerNominaForm();
+      if (t.dataset.n === "contratoId" || (nf.contratoId && ["ettId", "desde", "hasta"].includes(t.dataset.n))) { cambioNominaMensual(t.dataset.n); pintarNomina(); return; }
       if (t.dataset.n === "ettId" || t.dataset.n === "desde" || t.dataset.n === "hasta") { if (!nf.id) { autoNomina(true); } else autoNomina(false); pintarNomina(); return; }
       if (t.dataset.n === "horasPagadas" && nf.horasPagadas !== antes.hp) { autoNomina(false); pintarNomina(); return; }
       refrescarResumenNomina(); return;

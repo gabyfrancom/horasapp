@@ -8,7 +8,7 @@ const ui = { tab: "registro", mes: mesDe(hoyISO()), modalBack: null };
 const money = n => S.config.ocultarMontos ? "••••" : fmtEur(n);
 const moneyN = n => S.config.ocultarMontos ? "••••" : fmtNum(n);
 
-function guardar() { DB.save(S); if (S.config.syncAuto && typeof programarSync === "function") programarSync(); }
+function guardar() { repartirMensuales(); S.nominas.forEach(n => { if (n.contratoId) resolverNomina(n); }); DB.save(S); if (S.config.syncAuto && typeof programarSync === "function") programarSync(); }
 function toast(msg, tipo = "") {
   const t = document.createElement("div"); t.className = "toast " + tipo; t.textContent = msg; $("#toasts").appendChild(t);
   setTimeout(() => t.classList.add("out"), 2600); setTimeout(() => t.remove(), 3100);
@@ -67,7 +67,7 @@ function chipNominaSemana(js) {
   if (!js.length) return "";
   const ids = [...new Set(js.map(j => j.nominaId))];
   if (ids.length === 1 && ids[0]) { const n = getNomina(ids[0]); if (n) return `<button class="chip ${n.estado === "Cobrada" ? "ok" : "warn"}" data-act="ver-nomina" data-id="${n.id}">Nómina ${n.estado === "Cobrada" ? "✓" : "⏳"} ${money(n.liquidoReal ?? n.liquido)}</button>`; }
-  if (ids.every(i => !i)) return `<button class="chip bad" data-act="nueva-nomina-sem" data-fecha="${js[0].fecha}" data-ett="${js[0].ettId}">Sin nómina · registrar</button>`;
+  if (ids.every(i => !i)) return `<button class="chip bad" data-act="nueva-nomina-sem" data-fecha="${js[0].fecha}" data-ett="${js[0].ettId}" data-ct="${contratoMensualDe(js[0])?.id || ""}">Sin nómina · registrar</button>`;
   return `<span class="chip warn">Nómina parcial</span>`;
 }
 function vistaRegistro() {
@@ -143,7 +143,7 @@ function abrirEditor(j, iso, preset) {
     <div class="row end">${nueva ? "" : `<button class="btn danger ghost" data-act="ed-borrar">Eliminar</button>`}<button class="btn" data-act="ed-guardar">Guardar</button></div>
   </div>`);
   ui.ed = { j, nueva, base };
-  const calc = () => { leerEditor(); const p = recalcular({ ...ui.ed.base }); $("#ed-calc").innerHTML = `<b>${fmtNum(p.horasTotales)} h</b> · bruto ${money(p.brutoEstimado)} · deducciones ${money(p.deducciones)} · <b>neto ${money(p.netoEstimado)}</b> <small>(${fmtNum(p.tarifaAplicada, 3)} €/h)</small>`; };
+  const calc = () => { leerEditor(); const p = recalcular({ ...ui.ed.base }); $("#ed-calc").innerHTML = `<b>${fmtNum(p.horasTotales)} h</b> · bruto ${money(p.brutoEstimado)} · deducciones ${money(p.deducciones)} · <b>neto ${money(p.netoEstimado)}</b> <small>(${notaTarifa(p)})</small>`; };
   ui.ed.calc = calc; calc();
 }
 function leerEditor() {
@@ -162,23 +162,23 @@ function vistaNominas() {
   let h = `<div class="bar"><h2>Nóminas por día</h2><button class="btn" data-act="nueva-nomina">＋ Nueva nómina</button></div>
   <p class="hint">Cada nómina cubre un tramo de la semana (lunes–domingo, cortado a fin de mes) y se reparte por días según las horas registradas.</p>`;
   const sin = pendientesNomina();
-  if (sin.length) h += `<div class="alert info"><b>Semanas con jornadas sin nómina</b>${sin.map(a => `<div class="row sp"><span>${rangoTxt(a.s.desde, a.s.hasta)} · ${esc(getEtt(a.ett)?.nombre || "")} · ${a.n} jornadas · ${fmtH(a.h)}</span><button class="chip" data-act="nueva-nomina-sem" data-ett="${a.ett}" data-fecha="${a.s.desde}">Registrar</button></div>`).join("")}</div>`;
+  if (sin.length) h += `<div class="alert info"><b>Períodos con jornadas sin nómina</b>${sin.map(a => `<div class="row sp"><span>${rangoTxt(a.s.desde, a.s.hasta)} · ${esc(getEtt(a.ett)?.nombre || "")} · ${a.n} jornadas · ${fmtH(a.h)}</span><button class="chip" data-act="nueva-nomina-sem" data-ett="${a.ett}" data-fecha="${a.s.desde}" data-ct="${a.s.ct || ""}">Registrar</button></div>`).join("")}</div>`;
   if (!lista.length) h += `<div class="empty">Todavía no hay nóminas registradas.</div>`;
   let mes = "";
   lista.forEach(n => {
     const m = mesDe(n.desde); if (m !== mes) { mes = m; h += `<h3 class="mes-h">${nombreMes(m)}</h3>`; }
     const Hr = horasRegistradas(n), dif = +(n.horasPagadas - Hr).toFixed(2), e = getEtt(n.ettId);
     h += `<button class="card nom" data-act="ver-nomina" data-id="${n.id}"><div class="card-t"><b>${rangoTxt(n.desde, n.hasta)}</b><span class="dot-t"><i class="dot" style="background:${e?.color || "#8a2be2"}"></i>${esc(e?.nombre || "")}</span><strong>${money(n.liquidoReal ?? n.liquido)}</strong></div>
-      <div class="card-s"><span>${fmtH(n.horasPagadas)} pagadas · ${fmtH(Hr)} registradas</span>
-      ${Math.abs(dif) > 0.01 ? `<span class="chip warn">${dif > 0 ? "+" : ""}${fmtNum(dif)} h</span>` : `<span class="chip ok">horas OK</span>`}
+      <div class="card-s">${n.contratoId ? `<span>Sueldo mensual · ${fmtH(Hr)} registradas</span>` : `<span>${fmtH(n.horasPagadas)} pagadas · ${fmtH(Hr)} registradas</span>`}
+      ${n.contratoId ? "" : Math.abs(dif) > 0.01 ? `<span class="chip warn">${dif > 0 ? "+" : ""}${fmtNum(dif)} h</span>` : `<span class="chip ok">horas OK</span>`}
       ${(n.adjuntos || []).length ? `<span class="chip">📎 ${n.adjuntos.length}</span>` : ""}${n.origen === "pdf" ? `<span class="chip ok">PDF ✓</span>` : n.estimada ? `<span class="chip">estimada</span>` : ""}${n.cuadra === false ? `<span class="chip bad">no cuadra</span>` : ""}
       <span class="chip ${n.estado === "Cobrada" ? "ok" : "warn"}">${n.estado}${n.fechaPago ? " " + fechaDMY(n.fechaPago).slice(0, 5) : ""}</span></div></button>`;
   });
   return h;
 }
 function pendientesNomina() {
-  const hoy = hoyISO(), m = new Map();
-  S.jornadas.filter(j => !j.nominaId && j.fecha < addDays(hoy, -6)).forEach(j => { const s = semanaDe(j.fecha), k = j.ettId + "|" + s.desde; const a = m.get(k) || { ett: j.ettId, s, h: 0, n: 0 }; a.h += j.horasTotales; a.n++; m.set(k, a); });
+  const m = new Map();
+  S.jornadas.filter(tocaNomina).forEach(j => { const s = periodoNomina(j), k = j.ettId + "|" + s.desde + "|" + (s.ct || ""); const a = m.get(k) || { ett: j.ettId, s, h: 0, n: 0 }; a.h += j.horasTotales; a.n++; m.set(k, a); });
   return [...m.values()].sort((a, b) => b.s.desde.localeCompare(a.s.desde)).slice(0, 12);
 }
 function verNomina(id) {
@@ -186,12 +186,12 @@ function verNomina(id) {
   resolverNomina(n);
   const r = repartoDias(n), e = getEtt(n.ettId);
   const filas = r.filas.map(f => f.ajuste
-    ? `<tr class="aj"><td colspan="2">Ajuste de nómina<br><small>${f.horas > 0 ? "horas pagadas no registradas" : "horas registradas no pagadas en esta nómina"}</small></td><td>${fmtNum(f.horas)}</td><td>${moneyN(f.devengo)}</td><td>${moneyN(f.ss + f.irpf)}</td><td>${moneyN(f.liquido)}</td></tr>`
+    ? `<tr class="aj"><td colspan="2">${f.mensual ? "Sueldo del mes" : "Ajuste de nómina"}<br><small>${f.mensual ? "sin horas registradas" : f.horas > 0 ? "horas pagadas no registradas" : "horas registradas no pagadas en esta nómina"}</small></td><td>${fmtNum(f.horas)}</td><td>${moneyN(f.devengo)}</td><td>${moneyN(f.ss + f.irpf)}</td><td>${moneyN(f.liquido)}</td></tr>`
     : `<tr><td>${fechaCorta(f.fecha)}</td><td>${esc([...new Set(f.turnos)].join(" + "))}</td><td>${fmtNum(f.horas)}</td><td>${moneyN(f.devengo)}</td><td>${moneyN(f.ss + f.irpf)}</td><td><b>${moneyN(f.liquido)}</b></td></tr>`).join("");
   const T = r.filas.reduce((a, f) => ({ h: a.h + f.horas, d: a.d + f.devengo, x: a.x + f.ss + f.irpf, l: a.l + f.liquido }), { h: 0, d: 0, x: 0, l: 0 });
   modal(`Nómina ${rangoTxt(n.desde, n.hasta)}`, `
   <div class="nom-h"><span class="dot-t"><i class="dot" style="background:${e?.color || "#8a2be2"}"></i>${esc(e?.nombre || "")}</span><span class="chip ${n.estado === "Cobrada" ? "ok" : "warn"}">${n.estado}${n.fechaPago ? " · " + fechaDMY(n.fechaPago) : ""}</span>${n.origen === "pdf" ? `<span class="chip ok">verificada con PDF</span>` : n.estimada ? `<span class="chip">estimada del importe cobrado</span>` : ""}</div>
-  <div class="tiles s"><div class="tile"><span>Horas pagadas</span><b>${fmtNum(n.horasPagadas)}</b></div><div class="tile"><span>Registradas</span><b>${fmtNum(r.Hr)}</b></div><div class="tile"><span>Bruto</span><b>${money(n.bruto)}</b></div><div class="tile"><span>Deducciones</span><b>${money(n.totalDed)}</b></div><div class="tile ok"><span>Líquido</span><b>${money(n.liquido)}</b></div></div>
+  <div class="tiles s">${n.contratoId ? "" : `<div class="tile"><span>Horas pagadas</span><b>${fmtNum(n.horasPagadas)}</b></div>`}<div class="tile"><span>Registradas</span><b>${fmtNum(r.Hr)}</b></div><div class="tile"><span>Bruto</span><b>${money(n.bruto)}</b></div><div class="tile"><span>Deducciones</span><b>${money(n.totalDed)}</b></div><div class="tile ok"><span>Líquido</span><b>${money(n.liquido)}</b></div></div>
   ${n.cuadra === false ? `<div class="alert warn">Calculado ${money(n.liquido)} · cobrado ${money(n.liquidoReal)}. Edita complementos/deducciones para que cuadre.</div>` : ""}
   <h4>Reparto por día</h4>
   <div class="tw"><table class="t"><thead><tr><th>Día</th><th>Turno</th><th>Horas</th><th>Devengo</th><th>Deduc.</th><th>Líquido</th></tr></thead><tbody>${filas}</tbody>
@@ -211,31 +211,36 @@ function editarNomina(id, pre) {
   const ettId = ed?.ettId || pre?.ettId || S.etts[0]?.id;
   const desde = ed?.desde || pre?.desde || hoyISO(), hasta = ed?.hasta || pre?.hasta || hoyISO();
   ui.nf = ed || { id: null, ettId, desde, hasta, estado: "Cobrada", fechaPago: hoyISO(), horasPagadas: 0, lineas: [], dedPct: dedEtt(ettId), liquidoReal: null, jornadaIds: [], origen: "manual" };
-  if (!ed) { ui.nf.estado = "Cobrada"; autoNomina(true); }
+  if (!ed) {
+    ui.nf.estado = "Cobrada"; const cm = getContrato(pre?.contratoId);
+    if (cm) { ui.nf.contratoId = cm.id; Object.assign(ui.nf, { ettId: cm.ettId }, periodoMensual(cm, mesDe(desde))); }
+    autoNomina(true);
+  }
   pintarNomina();
 }
 function autoNomina(reset) {
-  const nf = ui.nf; nf.dedPct = reset ? dedEtt(nf.ettId) : nf.dedPct;
-  const js = S.jornadas.filter(j => j.ettId === nf.ettId && j.fecha >= nf.desde && j.fecha <= nf.hasta && (!j.nominaId || j.nominaId === nf.id));
+  const nf = ui.nf; if (nf.contratoId) return autoNominaMensual(reset);
+  nf.dedPct = reset ? dedEtt(nf.ettId) : nf.dedPct;
+  const js = S.jornadas.filter(j => j.ettId === nf.ettId && j.fecha >= nf.desde && j.fecha <= nf.hasta && (!j.nominaId || j.nominaId === nf.id) && !contratoMensualDe(j));
   nf.jornadaIds = js.map(j => j.id);
   const Hr = +js.reduce((a, j) => a + j.horasTotales, 0).toFixed(2);
   if (reset || !nf.horasPagadas) nf.horasPagadas = Hr;
   const srv = getServ(js[0]?.servicioId) || servicioDefecto();
-  nf.lineas = usaConceptos(nf.ettId, srv, nf.desde)
-    ? lineasConceptos(nf.ettId, nf.horasPagadas).map(l => ({ nombre: l.nombre, importe: l.importe, cotiza: l.cotiza }))
-    : [{ nombre: "Salario", importe: r2(nf.horasPagadas * tarifaEfectiva(srv, nf.ettId, nf.desde).n), cotiza: true }];
+  nf.lineas = lineasPorPrecio(nf, js, srv);
   resolverNomina(nf);
 }
 function pintarNomina() {
   const nf = ui.nf, Hr = horasRegistradas(nf);
   modal(nf.id ? "Editar nómina" : "Nueva nómina", `<div class="form" id="nf">
     <label>ETT<select data-n="ettId">${S.etts.map(e => `<option value="${e.id}"${e.id === nf.ettId ? " selected" : ""}>${esc(e.nombre)}</option>`).join("")}</select></label>
+    ${opcionesContratoNomina(nf)}
     <div class="g2"><label>Desde<input type="date" data-n="desde" value="${nf.desde}"></label><label>Hasta<input type="date" data-n="hasta" value="${nf.hasta}"></label></div>
-    <div class="g2"><label>Horas pagadas<input type="number" step="0.25" min="0" data-n="horasPagadas" value="${nf.horasPagadas}"></label><label>Líquido recibido (€)<input type="number" step="0.01" data-n="liquidoReal" value="${nf.liquidoReal ?? ""}" placeholder="p. ej. 414,71"></label></div>
+    <div class="g2"><label>${nf.contratoId ? "Horas registradas" : "Horas pagadas"}<input type="number" step="0.25" min="0" data-n="horasPagadas" value="${nf.horasPagadas}"${nf.contratoId ? " disabled" : ""}></label><label>Líquido recibido (€)<input type="number" step="0.01" data-n="liquidoReal" value="${nf.liquidoReal ?? ""}" placeholder="p. ej. 414,71"></label></div>
     <div class="g2"><label>Estado<select data-n="estado"><option${nf.estado === "Cobrada" ? " selected" : ""}>Cobrada</option><option${nf.estado !== "Cobrada" ? " selected" : ""}>Pendiente de cobro</option></select></label><label>Fecha de pago<input type="date" data-n="fechaPago" value="${nf.fechaPago || ""}"></label></div>
     <p class="hint" id="nf-info"></p>
-    <h4>Complementos <button class="chip" data-act="nf-recalc">Recalcular con las horas</button></h4>
-    <div id="nf-lineas">${nf.lineas.map((l, i) => `<div class="g-l"><span>${esc(l.nombre)}</span><input type="number" step="0.01" data-l="${i}" value="${l.importe}"></div>`).join("")}</div>
+    <h4>Complementos <button class="chip" data-act="nf-recalc">Recalcular con ${nf.contratoId ? "el contrato" : "las horas"}</button></h4>
+    <div id="nf-lineas">${nf.lineas.map((l, i) => `<div class="g-c"><input type="text" data-ln="${i}" value="${esc(l.nombre)}" aria-label="Concepto"><input type="number" step="0.01" data-l="${i}" value="${l.importe}" aria-label="Importe (€)"><label class="chk"><input type="checkbox" data-lc="${i}" ${l.cotiza !== false ? "checked" : ""}>cotiza</label><button class="mini" data-act="nf-del" data-i="${i}" aria-label="Quitar">✕</button></div>`).join("")}</div>
+    <button class="btn ghost" data-act="nf-add">＋ Añadir complemento</button>
     <h4>Deducciones (%)</h4>
     <div class="g5">${DED_ITEMS.map(([k, nom]) => `<label>${nom}<input type="number" step="0.01" data-d="${k}" value="${nf.dedPct[k]}"></label>`).join("")}</div>
     <div class="calc" id="nf-sum"></div>

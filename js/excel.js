@@ -83,7 +83,7 @@ function hojaMes(wb, ym, nombre, liqDia) {
     if (lv) { const [f, c] = lv === "error" ? [XL.err, XL.errTxt] : lv === "warn" ? [XL.warn, XL.warnTxt] : [XL.info, XL.infoTxt]; ki.fill = xlFill(f); ki.font = { name: "Arial", size: 10, bold: lv !== "info", color: { argb: c } }; const kf = ws.getCell(r, CI.fecha); kf.fill = xlFill(f); kf.font = { name: "Arial", size: 10, bold: true, color: { argb: c } }; const nl = inc.reduce((n, x) => n + Math.ceil((x.txt.length + 2) / 62), 0); if (nl > 1) row.height = Math.min(8 + 13.5 * nl, 120); }
     set(CI.obs, observacionAuto(j), { color: XL.azul, h: "left" });
     set(CI.noct, num(j.horasNocturnas), { color: XL.azulH, fmt: "0.00" }); set(CI.fest, num(j.horasFestivas), { color: XL.azulH, fmt: "0.00" });
-    set(CI.eur, +(j.brutoEstimado / (j.horasTotales || 1)).toFixed(3), { color: XL.azulH, fmt: '0.000 "€"' });
+    set(CI.eur, +(j.brutoEstimado / (j.horasTotales || 1)).toFixed(contratoMensualDe(j) ? 6 : 3), { color: XL.azulH, fmt: '0.000 "€"' });
     set(CI.ded, j.deducciones, { fmt: '#,##0.00 "€"' });
     set(CI.neto, { formula: `IF(${IM}${r}="","",${IM}${r}-${CL("ded")}${r})`, result: r2(j.brutoEstimado - j.deducciones) }, { fmt: '#,##0.00 "€"' });
     set(CI.estado, j.nominaId ? (getNomina(j.nominaId)?.estado === "Cobrada" ? "Cobrada" : "Pendiente de cobro") : "Sin nómina");
@@ -109,7 +109,7 @@ function pintaInc(k, l) { const lv = nivelMax(l); if (!lv) return; const [f, c] 
 
 function hojaContratos(wb) {
   const ws = wb.addWorksheet("CONTRATOS", { pageSetup: { orientation: "landscape", fitToPage: true, fitToWidth: 1, fitToHeight: 0 }, properties: { tabColor: { argb: XL.tabRes } }, views: [{ state: "frozen", ySplit: 4, showGridLines: false }] });
-  const cols = [["Nº contrato", 16], ["Identificación", 34], ["ETT", 12], ["Tipo", 24], ["Centro", 22], ["Inicio", 12], ["Fin", 12], ["Días que abarca", 11], ["Alta SSS", 12], ["Baja SSS", 12], ["Jornadas", 10], ["Horas", 10], ["Horas/sem.", 10], ["Incidencias", 60], ["Notas", 30]];
+  const cols = [["Nº contrato", 16], ["Identificación", 34], ["ETT", 12], ["Tipo", 24], ["Centro", 22], ["Inicio", 12], ["Fin", 12], ["Días que abarca", 11], ["Alta SSS", 12], ["Baja SSS", 12], ["Jornadas", 10], ["Horas", 10], ["Horas/sem.", 10], ["Incidencias", 60], ["Notas", 30], ["Servicio", 18], ["Cómo se paga", 14], ["€/hora bruta", 12], ["Bruto mes (€)", 14], ["Neto mes (€)", 14]];
   cols.forEach(([t, w], i) => ws.getColumn(i + 1).width = w);
   for (let c = cols.length + 1; c <= cols.length + 6; c++) ws.getColumn(c).style = { fill: xlFill(XL.bg) };
   for (let r = 1; r <= 3; r++) for (let c = 1; c <= cols.length; c++) ws.getCell(r, c).fill = xlFill(XL.bg);
@@ -121,10 +121,10 @@ function hojaContratos(wb) {
   const A = incidencias(); let r = 5;
   [...(S.contratos || [])].sort((a, b) => (a.desde || "").localeCompare(b.desde || "")).forEach(c => {
     const d = datosContrato(c), inc = A.pc.get(c.id) || [], hotel = getHotel(c.hotelId);
-    const ex = S.jornadas.filter(j => j.ettId === c.ettId && cubre(c, j.fecha) && (A.pj.get(j.id) || []).some(x => !x.marca && x.nivel !== "info")).length;
+    const ex = S.jornadas.filter(j => aplicaA(c, j) && (A.pj.get(j.id) || []).some(x => !x.marca && x.nivel !== "info")).length;
     if (ex) inc.push({ nivel: "warn", txt: `${ex} jornada(s) del contrato con incidencias (ver hojas mensuales)` });
-    const vals = [c.numero || "", c.ident || "", getEtt(c.ettId)?.nombre || "", c.tipo || "", hotel ? hotel.nombre.trim() : "Cualquiera", c.desde ? xlDate(c.desde) : null, c.hasta ? xlDate(c.hasta) : "Indefinido", d.dias ?? "", c.altaSS ? xlDate(c.altaSS) : "—", c.bajaSS ? xlDate(c.bajaSS) : "—", d.jornadas, d.horas, c.horasSemana === "" || c.horasSemana == null ? "" : num(c.horasSemana), incTxt(inc) || "✓ Todo cuadra", c.notas || ""];
-    vals.forEach((v, i) => { const k = ws.getCell(r, i + 1); k.value = v; estiloBase(k, { color: i === 13 ? XL.txt : XL.azul, h: [1, 13, 14].includes(i) ? "left" : "center", wrap: i === 13 }); if ([5, 6, 8, 9].includes(i) && v instanceof Date) k.numFmt = "dd/mm/yyyy"; if (i === 11) k.numFmt = "0.00"; });
+    const vals = [c.numero || "", c.ident || "", getEtt(c.ettId)?.nombre || "", c.tipo || "", hotel ? hotel.nombre.trim() : "Cualquiera", c.desde ? xlDate(c.desde) : null, c.hasta ? xlDate(c.hasta) : "Indefinido", d.dias ?? "", c.altaSS ? xlDate(c.altaSS) : "—", c.bajaSS ? xlDate(c.bajaSS) : "—", d.jornadas, d.horas, c.horasSemana === "" || c.horasSemana == null ? "" : num(c.horasSemana), incTxt(inc) || "✓ Todo cuadra", c.notas || "", getServ(c.servicioId)?.nombre.trim() || "Todos", esMensual(c) ? "Mensual" : "Por horas", !esMensual(c) && num(c.precioHora) ? num(c.precioHora) : "", esMensual(c) ? calcMensual(c).bruto : "", esMensual(c) ? calcMensual(c).neto : ""];
+    vals.forEach((v, i) => { const k = ws.getCell(r, i + 1); k.value = v; estiloBase(k, { color: i === 13 ? XL.txt : XL.azul, h: [1, 13, 14].includes(i) ? "left" : "center", wrap: i === 13 }); if ([5, 6, 8, 9].includes(i) && v instanceof Date) k.numFmt = "dd/mm/yyyy"; if (i === 11) k.numFmt = "0.00"; if (i >= 17) k.numFmt = '#,##0.00 "€"'; });
     pintaInc(ws.getCell(r, 14), inc); if (inc.length > 1) ws.getRow(r).height = Math.min(20 + 13 * (inc.length - 1), 90); r++;
   });
   if (r === 5) { ws.getCell(5, 1).value = "Aún no has registrado contratos (Ajustes → Contratos)."; ws.getCell(5, 1).font = { name: "Arial", size: 10, italic: true, color: { argb: XL.gris } }; }
@@ -171,8 +171,8 @@ function hojaNominas(wb, desde, hasta) {
     resolverNomina(n); const rp = repartoDias(n), per = rangoTxt(n.desde, n.hasta), e = getEtt(n.ettId)?.nombre || "";
     const pon = (rr, vals, fill, color, bold) => vals.forEach((v, i) => { const k = ws.getCell(rr, i + 1); k.value = v; estiloBase(k, { fill, color: color || XL.txt, bold, h: i >= 11 ? "left" : "center", wrap: i === 11 }); if (i === 2) k.numFmt = "dd/mm/yyyy"; if ([5].includes(i)) k.numFmt = "0.00"; if ([6, 7, 8, 9].includes(i)) k.numFmt = '#,##0.00 "€"'; });
     rp.filas.forEach(f => {
-      const incF = f.fecha ? (f.jornadas || []).flatMap(id => { const jj = getJornada(id); return jj ? incDe(jj).filter(x => !x.marca) : []; }) : [{ nivel: "warn", txt: f.horas > 0 ? `Pagadas ${fmtH(f.horas)} más de las registradas` : `Registradas ${fmtH(-f.horas)} más de las pagadas` }];
-      pon(r, [per, e, f.fecha ? xlDate(f.fecha) : null, f.fecha ? DIAS[parseISO(f.fecha).getDay()] : "Ajuste de nómina", f.fecha ? [...new Set(f.turnos)].join(" + ") : "", f.horas, f.devengo, f.ss, f.irpf, f.liquido, n.estado, incTxt(incF), f.ajuste ? (f.horas > 0 ? "Horas pagadas no registradas" : "Horas registradas no pagadas en esta nómina") : ""], f.ajuste ? XL.libre : XL.bg, f.ajuste ? XL.gris : XL.txt);
+      const incF = f.fecha ? (f.jornadas || []).flatMap(id => { const jj = getJornada(id); return jj ? incDe(jj).filter(x => !x.marca) : []; }) : f.mensual ? [] : [{ nivel: "warn", txt: f.horas > 0 ? `Pagadas ${fmtH(f.horas)} más de las registradas` : `Registradas ${fmtH(-f.horas)} más de las pagadas` }];
+      pon(r, [per, e, f.fecha ? xlDate(f.fecha) : null, f.fecha ? DIAS[parseISO(f.fecha).getDay()] : f.mensual ? "Sueldo del mes" : "Ajuste de nómina", f.fecha ? [...new Set(f.turnos)].join(" + ") : "", f.horas, f.devengo, f.ss, f.irpf, f.liquido, n.estado, incTxt(incF), f.mensual ? "Sin horas registradas" : f.ajuste ? (f.horas > 0 ? "Horas pagadas no registradas" : "Horas registradas no pagadas en esta nómina") : ""], f.ajuste ? XL.libre : XL.bg, f.ajuste ? XL.gris : XL.txt);
       pintaInc(ws.getCell(r, 12), incF);
       TH += f.horas; TD += f.devengo; TS += f.ss; TI += f.irpf; TL += f.liquido; r++;
     });

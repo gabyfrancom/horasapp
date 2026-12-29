@@ -7,7 +7,7 @@
 const STORAGE_KEY = "horasapp_pro_v1";           // misma clave que la v1: los datos existentes se migran solos
 const BACKUP_PRE_V2 = "horasapp_pro_v1_pre_v2";  // copia de seguridad previa a la migración
 const SCHEMA = 2;
-const APP_VERSION = "2.3.1";
+const APP_VERSION = "2.4.0";
 
 const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const DIAS = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
@@ -175,9 +175,9 @@ function calcDed(base, ded) {
 /* €/hora: si la ETT tiene complementos y suman lo mismo que la tarifa del servicio (o éste no tiene tarifa),
    se usan los complementos; si no (p. ej. contratos antiguos a otra tarifa) manda la tarifa del servicio. */
 const sumaConceptos = ettId => (getEtt(ettId)?.conceptos || []).reduce((a, c) => a + num(c.valor), 0);
-function usaConceptos(ettId, srv, fecha) {
+function usaConceptos(ettId, srv, fecha, tarifa) {
   const cs = getEtt(ettId)?.conceptos || []; if (!cs.length) return false;
-  const tN = tarifaEfectiva(srv, ettId, fecha).n; return !tN || Math.abs(sumaConceptos(ettId) - tN) < 0.005;
+  const tN = tarifa ?? tarifaEfectiva(srv, ettId, fecha).n; return !tN || Math.abs(sumaConceptos(ettId) - tN) < 0.005;
 }
 const valorHoraEtt = (ettId, srv, fecha) => usaConceptos(ettId, srv, fecha) ? sumaConceptos(ettId) : tarifaEfectiva(srv, ettId, fecha).n;
 function lineasConceptos(ettId, horas) {
@@ -197,15 +197,15 @@ function recalcular(j) {
   j.horasNormales = hn; j.horasNocturnas = noc; j.horasFestivas = fes; j.horasExtra = ext;
   j.horasTotales = total; j.horasPagables = total;
 
-  const tar = tarifaEfectiva(srv, j.ettId, j.fecha);
+  const tar = tarifaJornada(j);   // precio del contrato si lo tiene; si no, tarifa del servicio
   const tN = tar.n, tNo = tar.noc || tN, tF = tar.fes || tN, tE = tar.ext || tN;
   j.plusTransporte = num(j.plusTransporte) || tar.pt; j.plusDesplazamiento = num(j.plusDesplazamiento) || tar.pd;
   const dietas = num(j.dietas), propinas = num(j.propinas);
-  if (usaConceptos(j.ettId, srv, j.fecha)) {
+  if (usaConceptos(j.ettId, srv, j.fecha, tar.n)) {
     const L = lineasConceptos(j.ettId, total);
     j.devengoLineas = L;
     const bruto = r2(L.reduce((a, x) => a + x.importe, 0));
-    j.tarifaAplicada = r2(valorHoraEtt(j.ettId, srv, j.fecha) * 1000) / 1000;
+    j.tarifaAplicada = r2(sumaConceptos(j.ettId) * 1000) / 1000;
     j.impNormales = bruto; j.impNocturnas = 0; j.impFestivas = 0; j.impExtra = 0; j.plusTotal = 0;
     j.brutoEstimado = r2(bruto + dietas + propinas);
     j.baseCotizacion = r2(L.filter(x => x.cotiza).reduce((a, x) => a + x.importe, 0));
@@ -220,6 +220,7 @@ function recalcular(j) {
   j.deduccionesPct = r2((d.total / (j.baseCotizacion || 1)) * 10000) / 10000;
   j.deducciones = d.total;
   j.netoEstimado = r2(j.brutoEstimado - d.total);
+  const cm = contratoMensualDe(j); if (cm) cuotaMensual(j, cm);
   j.updatedAt = new Date().toISOString();
   return j;
 }
@@ -250,6 +251,7 @@ function observacionAuto(j) {
 function resolverNomina(n) {
   // n.lineas: [{nombre,importe,cotiza}] · n.dedPct: {irpf,...} → totales
   n.lineas = n.lineas || [];
+  if (n.contratoId) n.horasPagadas = horasRegistradas(n);   // sueldo mensual: no se paga por horas
   n.bruto = r2(n.lineas.reduce((a, l) => a + num(l.importe), 0));
   const base = r2(n.lineas.filter(l => l.cotiza !== false).reduce((a, l) => a + num(l.importe), 0));
   n.baseCot = base;
@@ -289,8 +291,10 @@ function repartoDias(n) {
   const Hp = num(n.horasPagadas) || filas.reduce((a, f) => a + f.horas, 0), Hr = filas.reduce((a, f) => a + f.horas, 0);
   const dif = +(Hp - Hr).toFixed(2);
   if (Math.abs(dif) > 0.004) filas.push({ fecha: null, ajuste: true, horas: dif, turnos: [], jornadas: [] });
-  const W = filas.map(f => f.horas), cum = []; W.reduce((a, w, i) => (cum[i] = a + w, a + w), 0);
-  const reparte = total => { let prev = 0; return filas.map((f, i) => { const c = Hp ? r2(total * cum[i] / Hp) : 0; const v = r2(c - prev); prev = c; return v; }); };
+  const sinHoras = !!n.contratoId && !Hp;                    // mes de sueldo fijo sin horas registradas: todo en una fila
+  if (sinHoras) filas.splice(0, filas.length, { fecha: null, ajuste: true, mensual: true, horas: 0, turnos: [], jornadas: [] });
+  const W = filas.map(f => sinHoras ? 1 : f.horas), Ht = sinHoras ? 1 : Hp, cum = []; W.reduce((a, w, i) => (cum[i] = a + w, a + w), 0);
+  const reparte = total => { let prev = 0; return filas.map((f, i) => { const c = Ht ? r2(total * cum[i] / Ht) : 0; const v = r2(c - prev); prev = c; return v; }); };
   const dev = filas.map(() => 0), ss = filas.map(() => 0), irpf = filas.map(() => 0);
   (n.lineas || []).forEach(l => reparte(num(l.importe)).forEach((v, i) => dev[i] = r2(dev[i] + v)));
   (n.deds || []).forEach(d => reparte(d.imp).forEach((v, i) => { if (d.k === "irpf") irpf[i] = r2(irpf[i] + v); else ss[i] = r2(ss[i] + v); }));
@@ -322,6 +326,7 @@ function migrar(st) {
   if ((st.meta.schema || 1) < 2) pasoV2(st, log);
   st.meta.schema = SCHEMA;
   st.jornadas.forEach(j => { try { recalcular(j); } catch (e) { } });
+  try { repartirMensuales(); } catch (e) { }
   st.nominas.forEach(n => { try { resolverNomina(n); } catch (e) { } });
   return log;
 }
@@ -429,8 +434,8 @@ function auditar() {
   porMes.forEach(a => { if (Math.abs(a.Hp - a.Hr) <= 0.01) add("ok", `${nombreMes(a.m)} · ${a.ett}: horas pagadas = horas registradas (${fmtH(a.Hp)})`, "El mes cuadra aunque las semanas se corten distinto."); else add("warn", `${nombreMes(a.m)} · ${a.ett}: pagadas ${fmtH(a.Hp)} · registradas ${fmtH(a.Hr)}`, `Diferencia ${fmtNum(a.Hp - a.Hr)} h en las nóminas ya registradas del mes.`); });
   /* semanas pasadas sin nómina */
   const sin = new Map();
-  S.jornadas.filter(j => !j.nominaId && j.fecha < addDays(hoy, -6)).forEach(j => { const s = semanaDe(j.fecha), k = j.ettId + "|" + s.desde; const a = sin.get(k) || { ett: j.ettId, s, h: 0, n: 0 }; a.h += num(j.horasTotales); a.n++; sin.set(k, a); });
-  [...sin.values()].sort((a, b) => a.s.desde.localeCompare(b.s.desde)).forEach(a => add("info", `Sin nómina: ${rangoTxt(a.s.desde, a.s.hasta)} · ${getEtt(a.ett)?.nombre || "?"} (${a.n} jornadas, ${fmtH(a.h)})`, "Registra la nómina de esa semana para repartirla por días.", { t: "nueva-nomina", ett: a.ett, desde: a.s.desde, hasta: a.s.hasta }));
+  S.jornadas.filter(tocaNomina).forEach(j => { const s = periodoNomina(j), k = j.ettId + "|" + s.desde + "|" + (s.ct || ""); const a = sin.get(k) || { ett: j.ettId, s, h: 0, n: 0 }; a.h += num(j.horasTotales); a.n++; sin.set(k, a); });
+  [...sin.values()].sort((a, b) => a.s.desde.localeCompare(b.s.desde)).forEach(a => add("info", `Sin nómina: ${rangoTxt(a.s.desde, a.s.hasta)} · ${getEtt(a.ett)?.nombre || "?"} (${a.n} jornadas, ${fmtH(a.h)})`, a.s.ct ? "Contrato mensual: registra la nómina del mes." : "Registra la nómina de esa semana para repartirla por días.", { t: "nueva-nomina", ett: a.ett, ct: a.s.ct, desde: a.s.desde, hasta: a.s.hasta }));
   /* nóminas duplicadas por solapamiento */
   const ns = [...S.nominas];
   for (let i = 0; i < ns.length; i++) for (let k = i + 1; k < ns.length; k++) {

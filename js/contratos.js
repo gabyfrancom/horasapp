@@ -18,13 +18,16 @@ const getContrato = id => (S.contratos || []).find(c => c.id === id);
 const etiquetaContrato = c => (c.numero ? "Nº " + c.numero : "Contrato sin número") + (c.ident ? " · " + c.ident : "");
 const cubre = (c, f) => (!c.desde || c.desde <= f) && (!c.hasta || c.hasta >= f);
 
-/* contrato que cubre una jornada (misma ETT, fecha dentro, y centro si el contrato lo fija) */
+/* ¿el contrato vale para esta jornada? (misma ETT, fecha dentro, y servicio / centro si el contrato los fija) */
+const aplicaA = (c, j) => c.ettId === j.ettId && cubre(c, j.fecha) && (!c.hotelId || c.hotelId === j.hotelId) && (!c.servicioId || c.servicioId === j.servicioId);
+/* contrato que cubre una jornada: gana el más concreto (servicio, luego centro) */
 function contratoDe(j) {
-  const cs = (S.contratos || []).filter(c => c.ettId === j.ettId && cubre(c, j.fecha));
-  return cs.find(c => c.hotelId && c.hotelId === j.hotelId) || cs.find(c => !c.hotelId) || null;
+  const peso = c => (c.servicioId ? 2 : 0) + (c.hotelId ? 1 : 0); let mejor = null;
+  (S.contratos || []).forEach(c => { if (aplicaA(c, j) && (!mejor || peso(c) > peso(mejor))) mejor = c; });
+  return mejor;
 }
 function datosContrato(c) {
-  const js = S.jornadas.filter(j => j.ettId === c.ettId && cubre(c, j.fecha) && (!c.hotelId || c.hotelId === j.hotelId));
+  const js = S.jornadas.filter(j => aplicaA(c, j));
   const dias = c.desde && c.hasta ? diasEntre(c.desde, c.hasta) + 1 : null;
   return { jornadas: js.length, dias, trabajados: new Set(js.map(j => j.fecha)).size, horas: +js.reduce((a, j) => a + num(j.horasTotales), 0).toFixed(2) };
 }
@@ -52,6 +55,7 @@ function analizar() {
   cs.forEach(c => {
     if (!c.desde) addC(c, "error", "Falta la fecha de inicio del contrato");
     if (c.desde && c.hasta && c.hasta < c.desde) addC(c, "error", "La fecha de fin es anterior al inicio");
+    if (esMensual(c) && !(num(c.brutoMes) > 0)) addC(c, "error", "Contrato mensual sin el bruto del mes");
     if (!c.altaSS) { if (!c.desde || c.desde <= hoy) addC(c, "warn", "Falta la fecha de alta en la Seguridad Social"); else addC(c, "info", "Alta en la SSS pendiente de registrar"); }
     else {
       if (c.desde && c.altaSS > c.desde) addC(c, "error", `Alta SSS (${dmy(c.altaSS)}) posterior al inicio del contrato (${dmy(c.desde)}): ${diasEntre(c.desde, c.altaSS)} día(s) sin cobertura`);
@@ -64,7 +68,7 @@ function analizar() {
     } else if (c.hasta && c.hasta < hoy) addC(c, "warn", "El contrato ya terminó y no consta la baja en la SSS");
     const d = datosContrato(c);
     if (c.hasta && c.hasta < hoy && !d.jornadas) addC(c, "info", "Sin jornadas registradas dentro del contrato");
-    cs.forEach(o => { if (o.id > c.id && o.ettId === c.ettId && (!c.hotelId || !o.hotelId || c.hotelId === o.hotelId) && (!c.desde || !o.hasta || c.desde <= o.hasta) && (!o.desde || !c.hasta || o.desde <= c.hasta)) addC(c, "warn", `Se solapa con ${etiquetaContrato(o)}`); });
+    cs.forEach(o => { if (o.id > c.id && o.ettId === c.ettId && (!c.hotelId || !o.hotelId || c.hotelId === o.hotelId) && (c.servicioId || "") === (o.servicioId || "") && (!c.desde || !o.hasta || c.desde <= o.hasta) && (!o.desde || !c.hasta || o.desde <= c.hasta)) addC(c, "warn", `Se solapa con ${etiquetaContrato(o)}`); });
   });
 
   /* jornadas ↔ contrato ↔ SSS */
@@ -81,7 +85,7 @@ function analizar() {
       return;
     }
     const c = contratoDe(j);
-    if (!c) { addJ(j, "warn", `El contrato vigente (${etiquetaContrato(cub[0])}) es de otro centro de trabajo`); return; }
+    if (!c) { addJ(j, "warn", `El contrato vigente (${etiquetaContrato(cub[0])}) es de otro ${cub[0].servicioId && cub[0].servicioId !== j.servicioId ? "servicio" : "centro de trabajo"}`); return; }
     if (!c.altaSS) addJ(j, "warn", `${etiquetaContrato(c)}: sin alta SSS registrada`);
     else if (j.fecha < c.altaSS) addJ(j, "error", `Trabajado antes del alta en la SSS (alta ${dmy(c.altaSS)})`);
     if (c.bajaSS && j.fecha > c.bajaSS) addJ(j, "error", `Trabajado después de la baja en la SSS (baja ${dmy(c.bajaSS)})`);
@@ -160,6 +164,116 @@ function avisarJornada(j) {
 }
 
 /* ------------------------------------------------------------
+   v2.4 — cómo se paga el contrato: precio por hora propio o sueldo mensual
+   ------------------------------------------------------------ */
+const esMensual = c => c?.modalidad === "mensual";
+const contratoMensualDe = j => { const c = contratoDe(j); return esMensual(c) ? c : null; };
+/* tarifas de una jornada: manda el precio del contrato; si no tiene, la tarifa del servicio */
+function tarifaJornada(j) {
+  const t = tarifaEfectiva(getServ(j.servicioId), j.ettId, j.fecha), c = contratoDe(j), p = c && !esMensual(c) ? num(c.precioHora) : 0;
+  if (!(p > 0)) return t;
+  const alMenos = x => x > p ? x : 0;                        // nocturna/festiva/extra: solo si el servicio paga más que el contrato
+  return { ...t, n: p, noc: alMenos(t.noc), fes: alMenos(t.fes), ext: alMenos(t.ext) };
+}
+const dedContrato = c => ({ ...dedEtt(c.ettId), ...(c.dedPct || {}) });
+function periodoMensual(c, ym) {
+  const a = `${ym}-01`, b = finMes(ym);
+  return { desde: c.desde && c.desde > a && c.desde <= b ? c.desde : a, hasta: c.hasta && c.hasta < b && c.hasta >= a ? c.hasta : b };
+}
+/* sueldo de un mes: bruto + complementos − deducciones. Si el contrato no cubre el mes entero, en proporción a los días naturales. */
+function calcMensual(c, ym) {
+  let dias = 1, total = 1;
+  if (ym) { const p = periodoMensual(c, ym); dias = diasEntre(p.desde, p.hasta) + 1; total = +finMes(ym).slice(8); }
+  const f = x => r2(num(x) * dias / total);
+  const lineas = [{ nombre: "Salario bruto mensual", importe: f(c.brutoMes), cotiza: true }, ...(c.complementos || []).map(x => ({ nombre: x.nombre || "Complemento", importe: f(x.importe), cotiza: x.cotiza !== false }))];
+  const bruto = r2(lineas.reduce((a, l) => a + l.importe, 0)), base = Math.max(0, r2(lineas.filter(l => l.cotiza).reduce((a, l) => a + l.importe, 0)));
+  const ded = calcDed(base, dedContrato(c));
+  return { lineas, bruto, base, ded, neto: r2(bruto - ded.total), dias, total };
+}
+function ponCuota(j, bruto, base, ded) {
+  const extra = num(j.dietas) + num(j.propinas);
+  j.devengoLineas = null; j.impNormales = bruto; j.impNocturnas = 0; j.impFestivas = 0; j.impExtra = 0; j.plusTotal = 0;
+  j.brutoEstimado = r2(bruto + extra); j.baseCotizacion = base; j.deducciones = ded; j.netoEstimado = r2(j.brutoEstimado - ded);
+  j.deduccionesPct = r2((ded / (base || 1)) * 10000) / 10000; j.tarifaAplicada = j.horasTotales ? r2(bruto / j.horasTotales * 1000) / 1000 : 0;
+}
+/* parte del sueldo que toca a una jornada (por horas, entre las del mes) */
+function cuotaMensual(j, c) {
+  const ym = mesDe(j.fecha), M = calcMensual(c, ym);
+  const H = S.jornadas.filter(x => x.id !== j.id && mesDe(x.fecha) === ym && contratoDe(x) === c).reduce((a, x) => a + num(x.horasTotales), 0) + num(j.horasTotales);
+  const k = H ? num(j.horasTotales) / H : 0; ponCuota(j, r2(M.bruto * k), r2(M.base * k), r2(M.ded.total * k));
+}
+/* reparto exacto: la suma de las jornadas del mes da el sueldo del mes al céntimo */
+function repartirMensuales() {
+  if (!(S.contratos || []).some(esMensual)) return;
+  const g = new Map();
+  S.jornadas.forEach(j => { const c = contratoMensualDe(j); if (!c) return; const k = c.id + "|" + mesDe(j.fecha); (g.get(k) || g.set(k, { c, ym: mesDe(j.fecha), js: [] }).get(k)).js.push(j); });
+  g.forEach(({ c, ym, js }) => {
+    const M = calcMensual(c, ym), H = js.reduce((a, j) => a + num(j.horasTotales), 0); let h = 0, pb = 0, ps = 0, pd = 0;
+    js.sort((a, b) => a.fecha.localeCompare(b.fecha)).forEach(j => {
+      h += num(j.horasTotales); const k = H ? h / H : 0, b = r2(M.bruto * k), s = r2(M.base * k), d = r2(M.ded.total * k);
+      ponCuota(j, r2(b - pb), r2(s - ps), r2(d - pd)); pb = b; ps = s; pd = d;
+    });
+  });
+}
+const notaTarifa = j => contratoMensualDe(j) ? "parte del sueldo mensual, repartido por horas" : fmtNum(j.tarifaAplicada, 3) + " €/h";
+/* período de nómina de una jornada: el mes si el contrato es mensual, la semana si es por horas */
+function periodoNomina(j) { const c = contratoMensualDe(j); return c ? { ...periodoMensual(c, mesDe(j.fecha)), ct: c.id } : semanaDe(j.fecha); }
+const tocaNomina = j => !j.nominaId && (contratoMensualDe(j) ? periodoNomina(j).hasta < hoyISO() : j.fecha < addDays(hoyISO(), -6));
+
+/* ---- nómina: líneas según el precio de cada contrato ---- */
+function lineasPorPrecio(nf, js, srv) {
+  const g = new Map(); js.forEach(j => { const p = tarifaJornada(j).n; g.set(p, (g.get(p) || 0) + num(j.horasTotales)); });
+  if (!g.size) g.set(tarifaEfectiva(srv, nf.ettId, nf.desde).n, 0);
+  const ps = [...g.keys()].sort((a, b) => g.get(b) - g.get(a)), Hr = [...g.values()].reduce((a, h) => a + h, 0);
+  g.set(ps[0], g.get(ps[0]) + num(nf.horasPagadas) - Hr);     // la diferencia pagadas/registradas va al precio con más horas
+  return ps.flatMap(p => usaConceptos(nf.ettId, srv, nf.desde, p)
+    ? lineasConceptos(nf.ettId, g.get(p)).map(l => ({ nombre: l.nombre, importe: l.importe, cotiza: l.cotiza }))
+    : [{ nombre: ps.length > 1 ? `Salario (${fmtNum(p)} €/h)` : "Salario", importe: r2(g.get(p) * p), cotiza: true }]);
+}
+function autoNominaMensual(reset) {
+  const nf = ui.nf, c = getContrato(nf.contratoId), ym = mesDe(nf.desde);
+  if (!c) return resolverNomina(nf);                          // contrato borrado: se conserva lo que había
+  nf.jornadaIds = S.jornadas.filter(j => mesDe(j.fecha) === ym && contratoDe(j) === c && (!j.nominaId || j.nominaId === nf.id)).map(j => j.id);
+  if (reset) { nf.lineas = calcMensual(c, ym).lineas; nf.dedPct = dedContrato(c); }
+  resolverNomina(nf);
+}
+function cambioNominaMensual(campo) {
+  const nf = ui.nf; let c = getContrato(nf.contratoId);
+  if (campo === "ettId" && c && c.ettId !== nf.ettId) { nf.contratoId = ""; c = null; }
+  if (!c) return autoNomina(true);
+  if (campo === "hasta") return autoNomina(false);
+  nf.ettId = c.ettId; Object.assign(nf, periodoMensual(c, mesDe(nf.desde))); autoNomina(true);
+}
+function opcionesContratoNomina(nf) {
+  const cs = (S.contratos || []).filter(esMensual); if (!cs.length && !nf.contratoId) return "";
+  return `<label>Tipo de nómina<select data-n="contratoId"><option value="">Por horas</option>${cs.map(c => `<option value="${c.id}"${c.id === nf.contratoId ? " selected" : ""}>Mensual · ${esc(getEtt(c.ettId)?.nombre || "")} · ${esc(etiquetaContrato(c))}</option>`).join("")}${nf.contratoId && !cs.some(c => c.id === nf.contratoId) ? `<option value="${nf.contratoId}" selected>Mensual (contrato eliminado)</option>` : ""}</select></label>`;
+}
+
+/* ---- formulario del contrato: bloque de pago ---- */
+const resumenPago = c => esMensual(c) ? ` · ${money(calcMensual(c).bruto)}/mes brutos (neto ${money(calcMensual(c).neto)})` : num(c.precioHora) > 0 ? ` · ${money(c.precioHora)}/h` : "";
+function pintarPagoContrato() {
+  const w = ui.ec, el = $("#ec-pago"); if (!el) return;
+  if (!esMensual(w)) {
+    const s = getServ(w.servicioId) || S.servicios.find(x => x.ettId === w.ettId), t = s ? tarifaEfectiva(s, w.ettId, w.desde || hoyISO()).n || sumaConceptos(w.ettId) : 0;
+    el.innerHTML = `<label>Precio de la hora bruta (€)<input type="number" min="0" step="0.001" data-c="precioHora" value="${w.precioHora ?? ""}" placeholder="${t ? fmtNum(t) + " (tarifa del servicio)" : "p. ej. 12,59"}"></label><p class="hint">Se aplica solo a las jornadas de este contrato. Vacío = la tarifa del servicio.</p><div id="ec-calc"></div>`;
+  } else {
+    const g = dedEtt(w.ettId);
+    el.innerHTML = `<label>Bruto del mes (€)<input type="number" min="0" step="0.01" data-c="brutoMes" value="${w.brutoMes ?? ""}" placeholder="p. ej. 1600"></label>
+    <h4>Complementos (€ al mes) <small>se suman al bruto</small></h4>
+    ${w.complementos.map((x, i) => `<div class="g-c"><input type="text" data-cc="${i}:nombre" value="${esc(x.nombre)}" aria-label="Complemento"><input type="number" step="0.01" data-cc="${i}:importe" value="${x.importe}" aria-label="Importe (€)"><label class="chk"><input type="checkbox" data-cc="${i}:cotiza" ${x.cotiza !== false ? "checked" : ""}>cotiza</label><button class="mini" data-act="ec-del" data-i="${i}" aria-label="Quitar">✕</button></div>`).join("")}
+    <button class="btn ghost" data-act="ec-add">＋ Añadir complemento</button>
+    <h4>Deducciones (%) <small>vacío = las de la ETT</small></h4>
+    <div class="g5">${DED_ITEMS.map(([k, n]) => `<label>${n}<input type="number" min="0" step="0.01" data-cd="${k}" value="${w.dedPct[k] ?? ""}" placeholder="${fmtNum(g[k])}"></label>`).join("")}</div>
+    <div id="ec-calc"></div>`;
+  }
+}
+function calcPagoHTML(w) {
+  if (!esMensual(w) || !(num(w.brutoMes) > 0)) return "";
+  const M = calcMensual(w);
+  return `<div class="tw"><table class="t"><tbody>${M.lineas.map(l => `<tr><td>${esc(l.nombre)}</td><td>${moneyN(l.importe)}</td></tr>`).join("")}<tr class="tot"><td>Total bruto</td><td>${moneyN(M.bruto)}</td></tr>${M.ded.items.map(d => `<tr><td>${esc(d.nombre)} <small>${fmtNum(d.pct)} %</small></td><td>−${moneyN(d.imp)}</td></tr>`).join("")}<tr class="tot"><td>Neto del mes</td><td>${moneyN(M.neto)}</td></tr></tbody></table></div><p class="hint">Mes completo. Si el contrato empieza o termina a mitad de mes, se calcula por los días que abarca.</p>`;
+}
+
+/* ------------------------------------------------------------
    Editor de contratos (Ajustes)
    ------------------------------------------------------------ */
 function listaContratosHTML() {
@@ -168,16 +282,19 @@ function listaContratosHTML() {
   const A = incidencias();
   return cs.map(c => {
     const d = datosContrato(c), lv = nivelMax(A.pc.get(c.id) || []), ico = { error: "⛔", warn: "⚠️", info: "ℹ️", "": "✅" }[lv];
-    return `<div class="item"><span class="ico">${ico}</span><div><b>${esc(etiquetaContrato(c))}</b><small>${esc(getEtt(c.ettId)?.nombre || "")} · ${c.desde ? fechaDMY(c.desde) : "?"} → ${c.hasta ? fechaDMY(c.hasta) : "indefinido"}${d.dias ? ` (${d.dias} d)` : ""} · alta SSS ${c.altaSS ? fechaDMY(c.altaSS) : "—"} · baja ${c.bajaSS ? fechaDMY(c.bajaSS) : "—"} · ${d.jornadas} jornadas, ${fmtNum(d.horas)} h</small></div><button class="chip" data-act="contrato-ed" data-id="${c.id}">Editar</button></div>`;
+    return `<div class="item"><span class="ico">${ico}</span><div><b>${esc(etiquetaContrato(c))}</b><small>${esc(getEtt(c.ettId)?.nombre || "")}${getServ(c.servicioId) ? " · " + esc(getServ(c.servicioId).nombre) : ""}${resumenPago(c)} · ${c.desde ? fechaDMY(c.desde) : "?"} → ${c.hasta ? fechaDMY(c.hasta) : "indefinido"}${d.dias ? ` (${d.dias} d)` : ""} · alta SSS ${c.altaSS ? fechaDMY(c.altaSS) : "—"} · baja ${c.bajaSS ? fechaDMY(c.bajaSS) : "—"} · ${d.jornadas} jornadas, ${fmtNum(d.horas)} h</small></div><button class="chip" data-act="contrato-ed" data-id="${c.id}">Editar</button></div>`;
   }).join("");
 }
 function editarContrato(id, pre) {
   const c = id ? getContrato(id) : null;
-  ui.ec = c ? { ...c } : Object.assign({ id: null, ettId: S.etts[0]?.id || "", numero: "", ident: "", tipo: TIPOS_CONTRATO[0], hotelId: "", desde: "", hasta: "", horasSemana: "", altaSS: "", bajaSS: "", notas: "" }, pre || {});
-  const w = ui.ec;
+  ui.ec = c ? { ...c } : Object.assign({ id: null, ettId: S.etts[0]?.id || "", numero: "", ident: "", tipo: TIPOS_CONTRATO[0], hotelId: "", servicioId: "", modalidad: "horas", precioHora: "", brutoMes: "", complementos: [], dedPct: {}, desde: "", hasta: "", horasSemana: "", altaSS: "", bajaSS: "", notas: "" }, pre || {});
+  const w = ui.ec; w.modalidad = w.modalidad || "horas"; w.complementos = (w.complementos || []).map(x => ({ ...x })); w.dedPct = { ...(w.dedPct || {}) };
   modal(c ? "Contrato · " + esc(etiquetaContrato(c)) : "Nuevo contrato", `<div class="form" id="ec">
     <div class="g2"><label>Nº de contrato<input type="text" data-c="numero" value="${esc(w.numero)}" placeholder="p. ej. 2026/123456"></label>
     <label>ETT / empresa<select data-c="ettId">${S.etts.map(e => `<option value="${e.id}"${e.id === w.ettId ? " selected" : ""}>${esc(e.nombre)}</option>`).join("")}</select></label></div>
+    <label>Servicio (opcional)<select data-c="servicioId"><option value="">Todos los de esta ETT</option>${S.servicios.map(s => `<option value="${s.id}"${s.id === w.servicioId ? " selected" : ""}>${esc(getEtt(s.ettId)?.nombre || "")} · ${esc(s.nombre)}</option>`).join("")}</select></label>
+    <label>Cómo se paga<select data-c="modalidad"><option value="horas"${esMensual(w) ? "" : " selected"}>Por horas</option><option value="mensual"${esMensual(w) ? " selected" : ""}>Sueldo mensual</option></select></label>
+    <div id="ec-pago" class="form"></div>
     <label>Identificación del contrato<input type="text" data-c="ident" value="${esc(w.ident)}" placeholder="Obra/servicio, referencia, centro… (como aparece en el contrato)"></label>
     <div class="g2"><label>Tipo<select data-c="tipo">${TIPOS_CONTRATO.map(t => `<option${t === w.tipo ? " selected" : ""}>${esc(t)}</option>`).join("")}</select></label>
     <label>Centro (opcional)<select data-c="hotelId"><option value="">Cualquiera</option>${S.hoteles.map(h => `<option value="${h.id}"${h.id === w.hotelId ? " selected" : ""}>${esc(h.nombre.trim())}${h.zona ? " (" + esc(h.zona.trim()) + ")" : ""}</option>`).join("")}</select></label></div>
@@ -187,29 +304,38 @@ function editarContrato(id, pre) {
     <label>Notas<input type="text" data-c="notas" value="${esc(w.notas || "")}"></label>
     <div id="ec-prev"></div>
     <div class="row end">${c ? `<button class="btn danger ghost" data-act="contrato-del">Eliminar</button>` : ""}<button class="btn" data-act="contrato-guardar">Guardar contrato</button></div></div>`);
-  const prev = () => {
-    leerContrato(); const t = ui.ec, copia = (S.contratos || []).filter(x => x.id !== t.id); const orig = S.contratos;
+  const prev = e => {
+    const k = e?.target?.dataset?.c;
+    if (k === "servicioId") { const s = getServ(e.target.value); if (s?.ettId) $('[data-c="ettId"]', $("#ec")).value = s.ettId; }
+    if (k === "ettId") { const sel = $('[data-c="servicioId"]', $("#ec")), s = getServ(sel.value); if (s && s.ettId !== e.target.value) sel.value = ""; }
+    leerContrato(); if (k === "modalidad" || k === "servicioId" || k === "ettId") pintarPagoContrato(); const t = ui.ec, copia = (S.contratos || []).filter(x => x.id !== t.id); const orig = S.contratos;
     S.contratos = [...copia, { ...t, id: t.id || "__tmp" }]; invalidarInc();
     let h = ""; try {
       const d = datosContrato(t), A = incidencias(), l = A.pc.get(t.id || "__tmp") || [];
       const jl = S.jornadas.filter(j => (A.pj.get(j.id) || []).some(x => !x.marca && x.nivel !== "info") && j.ettId === t.ettId && j.fecha >= (t.desde || "0") && (!t.hasta || j.fecha <= t.hasta)).length;
       h = `<div class="calc"><b>${d.dias ? d.dias + " días" : "Duración abierta"}</b> · ${d.jornadas} jornadas (${d.trabajados} días trabajados) · ${fmtNum(d.horas)} h${jl ? ` · <span class="bad">${jl} con incidencias</span>` : ""}</div>` + l.map(x => `<div class="rev ${x.nivel}"><span>${{ error: "⛔", warn: "⚠️", info: "ℹ️" }[x.nivel]}</span><div><b>${esc(x.txt)}</b></div></div>`).join("");
     } finally { S.contratos = orig; invalidarInc(); }
-    $("#ec-prev").innerHTML = h;
+    $("#ec-prev").innerHTML = h; const cp = $("#ec-calc"); if (cp) cp.innerHTML = calcPagoHTML(ui.ec);
   };
-  ui.ec.prev = prev; $("#ec").addEventListener("input", prev); $("#ec").addEventListener("change", prev); prev();
+  ui.ec.prev = prev; pintarPagoContrato(); $("#ec").addEventListener("input", prev); $("#ec").addEventListener("change", prev); prev();
 }
-function leerContrato() { const w = ui.ec; $$("[data-c]", $("#ec")).forEach(i => { const k = i.dataset.c; w[k] = k === "horasSemana" ? (i.value === "" ? "" : num(i.value)) : i.value; }); return w; }
+function leerContrato() { const w = ui.ec; $$("[data-c]", $("#ec")).forEach(i => { const k = i.dataset.c; w[k] = ["horasSemana", "precioHora", "brutoMes"].includes(k) ? (i.value === "" ? "" : num(i.value)) : i.value; });
+  w.complementos.forEach((x, i) => { const n = $(`[data-cc="${i}:nombre"]`, $("#ec")); if (!n) return; x.nombre = n.value; x.importe = num($(`[data-cc="${i}:importe"]`, $("#ec")).value); x.cotiza = $(`[data-cc="${i}:cotiza"]`, $("#ec")).checked; });
+  $$("[data-cd]", $("#ec")).forEach(i => { if (i.value === "") delete w.dedPct[i.dataset.cd]; else w.dedPct[i.dataset.cd] = num(i.value); });
+  return w; }
 Object.assign(ACT, {
   "contrato-ed"(a) { editarContrato(a.dataset.id || null); },
   "contrato-nuevo"() { editarContrato(null); },
   "contrato-guardar"() {
     const w = leerContrato(); if (!w.ettId) return toast("Elige la ETT", "err"); if (!w.desde) return toast("Indica el inicio del contrato", "err");
+    if (esMensual(w) && !(num(w.brutoMes) > 0)) return toast("Indica el bruto del mes", "err");
     const { prev, ...datos } = w; S.contratos = S.contratos || [];
     if (datos.id) { const i = S.contratos.findIndex(x => x.id === datos.id); S.contratos[i] = datos; } else { datos.id = uid(); S.contratos.push(datos); }
-    guardar(); cerrarModal(); render(); toast("Contrato guardado", "ok"); setTimeout(() => { const { e, w: ww } = resumenIncidencias(); if (e || ww) toast(`⚠ Quedan ${e + ww} incidencia(s) en total: mira Revisión`, e ? "err" : ""); }, 400);
+    S.jornadas.forEach(recalcular); guardar(); cerrarModal(); render(); toast("Contrato guardado", "ok"); setTimeout(() => { const { e, w: ww } = resumenIncidencias(); if (e || ww) toast(`⚠ Quedan ${e + ww} incidencia(s) en total: mira Revisión`, e ? "err" : ""); }, 400);
   },
-  "contrato-del"() { const c = ui.ec; confirmar("¿Eliminar este contrato? Las jornadas no se borran.", () => { S.contratos = S.contratos.filter(x => x.id !== c.id); guardar(); cerrarModal(); render(); }, "Eliminar"); },
+  "contrato-del"() { const c = ui.ec; confirmar("¿Eliminar este contrato? Las jornadas no se borran.", () => { S.contratos = S.contratos.filter(x => x.id !== c.id); S.jornadas.forEach(recalcular); guardar(); cerrarModal(); render(); }, "Eliminar"); },
+  "ec-add"() { leerContrato(); ui.ec.complementos.push({ nombre: "Nuevo complemento", importe: 0, cotiza: true }); pintarPagoContrato(); ui.ec.prev(); },
+  "ec-del"(a) { leerContrato(); ui.ec.complementos.splice(+a.dataset.i, 1); pintarPagoContrato(); ui.ec.prev(); },
   "ver-inc"(a) {
     const j = getJornada(a.dataset.id); if (!j) return; const l = incDe(j);
     modal(`Incidencias · ${fechaDMY(j.fecha)}`, `${l.map(x => `<div class="rev ${x.nivel}"><span>${{ error: "⛔", warn: "⚠️", info: "ℹ️" }[x.nivel]}</span><div><b>${esc(x.txt)}</b></div></div>`).join("")}<div class="row end"><button class="btn ghost" data-act="ed-jornada" data-id="${j.id}">Abrir jornada</button></div>`);

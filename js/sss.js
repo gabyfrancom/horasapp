@@ -273,12 +273,12 @@ async function procesarOrdenes(files) {
     const ettId = ettParaRazon(o.razon) || ""; if (!ettId) res.sinEtt++;
     let c = S.contratos.find(x => x.ettId === ettId && x.desde === o.desde && x.hasta === o.hasta);
     if (!c) {
-      c = { id: uid(), ettId, numero: o.numero, ident: `Orden de servicio${o.usuaria ? " · " + o.usuaria : ""}${o.puesto ? " · " + o.puesto : ""}`, tipo: /discontinuo/i.test(o.supuesto) ? "Fijo discontinuo" : /obra|servicio/i.test(o.supuesto) ? "Obra o servicio" : TIPOS_CONTRATO[0], hotelId: "", desde: o.desde, hasta: o.hasta, horasSemana: o.horasSemana, altaSS: "", bajaSS: "", notas: `${o.supuesto ? o.supuesto + " · " : ""}${o.precio ? fmtNum(o.precio) + " €/h · " : ""}${o.razon}${o.cuenta ? " · CCC " + o.cuenta : ""}`.trim(), adjuntos: [] };
+      c = { id: uid(), ettId, numero: o.numero, ident: `Orden de servicio${o.usuaria ? " · " + o.usuaria : ""}${o.puesto ? " · " + o.puesto : ""}`, tipo: /discontinuo/i.test(o.supuesto) ? "Fijo discontinuo" : /obra|servicio/i.test(o.supuesto) ? "Obra o servicio" : TIPOS_CONTRATO[0], hotelId: "", servicioId: "", modalidad: "horas", precioHora: o.precio ?? "", desde: o.desde, hasta: o.hasta, horasSemana: o.horasSemana, altaSS: "", bajaSS: "", notas: `${o.supuesto ? o.supuesto + " · " : ""}${o.precio ? fmtNum(o.precio) + " €/h · " : ""}${o.razon}${o.cuenta ? " · CCC " + o.cuenta : ""}`.trim(), adjuntos: [] };
       S.contratos.push(c); res.nuevos++;
-    } else { res.igual++; if (!c.numero && o.numero) c.numero = o.numero; }
+    } else { res.igual++; if (!c.numero && o.numero) c.numero = o.numero; if (!esMensual(c) && !num(c.precioHora) && o.precio) c.precioHora = o.precio; }
     (c.adjuntos = c.adjuntos || []).push(a);
   }
-  const v = vincularSSS(); guardar(); invalidarInc(); return { ...res, vinculados: v };
+  S.jornadas.forEach(recalcular); const v = vincularSSS(); guardar(); invalidarInc(); return { ...res, vinculados: v };
 }
 const docsContratoHTML = c => `<div class="sec-docs"><h4>📎 Orden de servicio / contrato</h4>${(c.adjuntos || []).map(a => `<div class="item"><span class="ico">${a.tipo === "pdf" ? "📄" : "🖼️"}</span><div><b>${esc(a.nombre)}</b><small>${fmtNum(a.size / 1024, 0)} KB${a.nube ? " · ☁️" : ""}</small></div><button class="chip" data-act="ct-ver" data-cid="${c.id}" data-aid="${a.id}">Ver</button><button class="chip" data-act="ct-del-adj" data-cid="${c.id}" data-aid="${a.id}" aria-label="Quitar">✕</button></div>`).join("") || `<p class="hint">Guarda aquí el PDF o la foto de la orden de servicio / contrato.</p>`}<div class="row"><button class="btn ghost" data-act="ct-add" data-cid="${c.id}">＋ Adjuntar PDF o foto</button></div></div>`;
 const _editarContrato0 = editarContrato;
