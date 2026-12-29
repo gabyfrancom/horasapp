@@ -54,7 +54,7 @@ function filaDia(iso, j, multi) {
   const hoy = iso === hoyISO(), dow = parseISO(iso).getDay(), fin = dow === 0 || dow === 6;
   const e = j ? getEtt(j.ettId) : null, t = j ? turnoDeJornada(j) : null;
   const tp = j ? tipoDe(j) : "", tpi = TIPOS_TRABAJO[tp], inc = j ? incDe(j) : [], lv = nivelMax(inc);
-  const sub = j ? `<span class="tp tp-${tp}">${tpi.ico} ${tp}</span> ${e ? `<i class="dot" style="background:${e.color || "#8a2be2"}"></i>${esc(e.nombre)} · ` : ""}${esc(nombreCentro(j))}` : "";
+  const sub = j ? `<span class="tp tp-${tp}">${tpi.ico} ${tp}</span> ${e ? `<i class="dot" style="background:${e.color || "#8a2be2"}"></i>${esc(e.nombre)} · ` : ""}${esc(nombreCentro(j))}${precioPropio(j) ? ` · <b>${fmtNum(precioPropio(j))} €/h</b>` : ""}` : "";
   return `<div class="dia${j ? " tpb-" + tp : " libre"}${hoy ? " hoy" : ""}${fin ? " fin" : ""}${lv ? " inc-" + lv : ""}" data-fecha="${iso}" ${j ? `data-jid="${j.id}"` : ""}>
     <button class="dia-f" data-act="${j ? "ed-jornada" : "nueva-dia"}" data-fecha="${iso}" ${j ? `data-id="${j.id}"` : ""}><b>${DIAS_C[dow]}</b><span>${iso.slice(8)}</span></button>
     <div class="dia-m"><select class="turno-sel${t ? " t-" + t.tipo : ""}" data-fecha="${iso}" ${j ? `data-jid="${j.id}"` : ""} aria-label="Turno del ${fechaDMY(iso)}">${opcionesTurno(j)}</select>
@@ -105,7 +105,7 @@ function jornadaNuevaDia(iso, turno) {
 }
 function onTurnoSel(sel) {
   const iso = sel.dataset.fecha, jid = sel.dataset.jid, v = sel.value, j = jid ? getJornada(jid) : null;
-  if (v === "__nuevo") { editarTurno(null, t => { cambiarTurnoDia(iso, j, t); }, () => render()); return; }
+  if (v === "__nuevo") { editarTurno(null, (t, precio) => { cambiarTurnoDia(iso, j, t, precio); }, () => render(), j || jornadaNuevaDia(iso)); return; }
   if (v === "__propio") { render(); return abrirEditor(j, iso); }
   if (v === "") {
     if (!j) return;
@@ -115,9 +115,9 @@ function onTurnoSel(sel) {
   }
   cambiarTurnoDia(iso, j, getTurno(v));
 }
-function cambiarTurnoDia(iso, j, t) {
+function cambiarTurnoDia(iso, j, t, precio) {
   if (!S.servicios.length) { toast("Primero crea un servicio en Ajustes", "err"); render(); return; }
-  if (j) { aplicarTurno(j, t); recalcular(j); } else { S.jornadas.push(jornadaNuevaDia(iso, t)); }
+  if (j) { aplicarTurno(j, t); if (precio !== undefined) j.precioHora = precio; recalcular(j); } else { const n = jornadaNuevaDia(iso, t); n.precioHora = precio ?? ""; S.jornadas.push(recalcular(n)); }
   guardar(); render(); toast(`${fechaCorta(iso)} → ${t.codigo}`, "ok"); const jj = (j || S.jornadas.find(x => x.fecha === iso)); if (jj) avisarJornada(jj);
 }
 
@@ -136,6 +136,7 @@ function abrirEditor(j, iso, preset) {
     <div class="g4"><label>Entrada 1<input type="time" data-f="horaEntrada" value="${base.horaEntrada || ""}"></label><label>Salida 1<input type="time" data-f="horaSalida" value="${base.horaSalida || ""}"></label>
     <label>Entrada 2<input type="time" data-f="horaEntrada2" value="${base.horaEntrada2 || ""}"></label><label>Salida 2<input type="time" data-f="horaSalida2" value="${base.horaSalida2 || ""}"></label></div>
     <div class="g3"><label>Descanso (min)<input type="number" min="0" step="5" data-f="descanso" value="${num(base.descanso)}"></label><label>Horas extra<input type="number" min="0" step="0.25" data-f="horasExtra" value="${num(base.horasExtra)}"></label><label>Horas nocturnas<input type="number" min="0" step="0.25" data-f="horasNocturnas" value="${num(base.horasNocturnas)}"></label></div>
+    <label>Precio de la hora bruta (€)<input type="number" min="0" step="0.001" inputmode="decimal" data-f="precioHora" value="${base.precioHora ?? ""}"></label><p class="hint" id="ed-precio"></p>
     <label>Tipo de trabajo<select data-f="tipoTrabajo"><option value="">Según el servicio (${tipoDe(base)})</option>${Object.keys(TIPOS_TRABAJO).map(k => `<option value="${k}"${base.tipoTrabajo === k ? " selected" : ""}>${TIPOS_TRABAJO[k].ico} ${k}</option>`).join("")}</select></label>
     <label>Observaciones<input type="text" data-f="observaciones" value="${esc(base.observaciones || "")}" placeholder="Opcional"></label>
     <div class="calc" id="ed-calc"></div>
@@ -143,13 +144,14 @@ function abrirEditor(j, iso, preset) {
     <div class="row end">${nueva ? "" : `<button class="btn danger ghost" data-act="ed-borrar">Eliminar</button>`}<button class="btn" data-act="ed-guardar">Guardar</button></div>
   </div>`);
   ui.ed = { j, nueva, base };
-  const calc = () => { leerEditor(); const p = recalcular({ ...ui.ed.base }); $("#ed-calc").innerHTML = `<b>${fmtNum(p.horasTotales)} h</b> · bruto ${money(p.brutoEstimado)} · deducciones ${money(p.deducciones)} · <b>neto ${money(p.netoEstimado)}</b> <small>(${notaTarifa(p)})</small>`; };
+  const calc = () => { leerEditor(); const p = recalcular({ ...ui.ed.base }), ip = $('[data-f="precioHora"]', $("#ed")), men = !!contratoMensualDe(p); ip.disabled = men; ip.placeholder = pistaPrecio(p); $("#ed-precio").textContent = men ? "Este día va con sueldo mensual: el importe se cambia en el contrato." : "Solo para esta jornada. Vacío = el precio del contrato o del servicio." + (p.nominaId ? " La nómina ya registrada no cambia sola: ábrela y pulsa Recalcular." : ""); $("#ed-calc").innerHTML = `<b>${fmtNum(p.horasTotales)} h</b> · bruto ${money(p.brutoEstimado)} · deducciones ${money(p.deducciones)} · <b>neto ${money(p.netoEstimado)}</b> <small>(${notaTarifa(p)})</small>`; };
   ui.ed.calc = calc; calc();
 }
 function leerEditor() {
   const b = ui.ed.base, g = f => $(`[data-f="${f}"]`, $("#ed"));
   ["fecha", "horaEntrada", "horaSalida", "horaEntrada2", "horaSalida2", "observaciones"].forEach(f => b[f] = g(f).value); b.tipoTrabajo = g("tipoTrabajo").value || null;
   ["descanso", "horasExtra", "horasNocturnas"].forEach(f => b[f] = num(g(f).value));
+  b.precioHora = num(g("precioHora").value) > 0 ? num(g("precioHora").value) : "";
   const sv = getServ(g("servicioId").value); if (sv) { b.servicioId = sv.id; b.ettId = sv.ettId; b.hotelId = sv.hotelId || null; }
   return b;
 }

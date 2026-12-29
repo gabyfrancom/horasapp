@@ -52,16 +52,17 @@ function vistaAjustes() {
 }
 
 /* ---------- TURNOS ---------- */
-function editarTurno(id, onSave, onCancel) {
+function editarTurno(id, onSave, onCancel, jor) {   // jor: jornada a la que se aplicará (desde Registro), para poder darle precio
   const t = typeof id === "string" ? getTurno(id) : null, seed = t || (id && typeof id === "object" ? id : null);
   const w = seed ? JSON.parse(JSON.stringify(seed)) : { id: null, codigo: "", nombre: "", tipo: "Mañana", tramos: [["08:00", "16:00"]], descanso: 0, color: COLORES[S.turnos.length % COLORES.length] };
-  ui.te = { w, onSave, onCancel, t };
+  ui.te = { w, onSave, onCancel, t, jor }; const conPrecio = jor && !contratoMensualDe(jor);
   const tr = w.tramos;
   modal(t ? `Editar turno ${esc(t.codigo)}` : "Nuevo turno", `<div class="form" id="te">
     <div class="g2"><label>Código<input type="text" data-t="codigo" maxlength="6" value="${esc(w.codigo)}" placeholder="M2, T2, N…"></label><label>Nombre<input type="text" data-t="nombre" value="${esc(w.nombre)}" placeholder="Mañana corta"></label></div>
     <div class="g2"><label>Tipo<select data-t="tipo">${["Mañana", "Tarde", "Partido", "Noche", "Otro"].map(x => `<option${x === w.tipo ? " selected" : ""}>${x}</option>`).join("")}</select></label><label>Color<input type="color" data-t="color" value="${w.color}"></label></div>
     <div class="g4"><label>Entrada 1<input type="time" data-t="a1" value="${tr[0]?.[0] || ""}"></label><label>Salida 1<input type="time" data-t="b1" value="${tr[0]?.[1] || ""}"></label><label>Entrada 2<input type="time" data-t="a2" value="${tr[1]?.[0] || ""}"></label><label>Salida 2<input type="time" data-t="b2" value="${tr[1]?.[1] || ""}"></label></div>
     <label>Descanso descontado (min)<input type="number" min="0" step="5" data-t="descanso" value="${num(w.descanso)}"></label>
+    ${conPrecio ? `<label>Precio de la hora bruta el ${fechaDMY(jor.fecha)} (€)<input type="number" min="0" step="0.001" inputmode="decimal" data-t="precioHora" value="${jor.precioHora ?? ""}" placeholder="${pistaPrecio(jor)}"></label><p class="hint">Solo para ese día; el turno se guarda sin precio.</p>` : ""}
     <div class="calc" id="te-calc"></div>
     <div class="row end">${t && !t.sistema ? `<button class="btn danger ghost" data-act="turno-del">Eliminar</button>` : ""}<button class="btn" data-act="turno-guardar">Guardar turno</button></div></div>`, onCancel);
   const calc = () => { const x = leerTurno(); $("#te-calc").innerHTML = x.tramos.length ? `<b>${fmtNum(turnoHoras(x))} h</b> · ${esc(turnoTexto(x))}` : "Indica al menos un tramo"; };
@@ -296,7 +297,8 @@ const ACT = {
     if (!w.codigo) return toast("Pon un código al turno (p. ej. M2)", "err"); if (!w.tramos.length) return toast("Indica al menos un tramo horario", "err");
     if (S.turnos.some(x => x.codigo.toLowerCase() === w.codigo.toLowerCase() && x.id !== (t?.id))) return toast("Ya existe un turno con ese código", "err");
     let real; if (t) { Object.assign(t, w); real = t; } else { real = { ...w, id: "t_" + uid(), sistema: false }; S.turnos.push(real); }
-    guardar(); cerrarModal(); render(); onSave && onSave(real); toast(`Turno ${real.codigo} guardado`, "ok");
+    const ip = $('[data-t="precioHora"]', $("#te")), precio = ip ? (num(ip.value) > 0 ? num(ip.value) : "") : undefined;
+    guardar(); cerrarModal(); render(); onSave && onSave(real, precio); toast(`Turno ${real.codigo} guardado`, "ok");
   },
   "turno-del"() { const t = ui.te.t; confirmar(`¿Eliminar el turno ${t.codigo}? Las jornadas ya registradas conservan su horario.`, () => { S.turnos = S.turnos.filter(x => x.id !== t.id); S.jornadas.forEach(j => { if (j.turnoId === t.id) j.turnoId = null; }); guardar(); cerrarModal(); render(); }, "Eliminar"); },
   "ett-ed"(a) { editarEtt(a.dataset.id || null); },

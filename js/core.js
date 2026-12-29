@@ -7,7 +7,7 @@
 const STORAGE_KEY = "horasapp_pro_v1";           // misma clave que la v1: los datos existentes se migran solos
 const BACKUP_PRE_V2 = "horasapp_pro_v1_pre_v2";  // copia de seguridad previa a la migración
 const SCHEMA = 2;
-const APP_VERSION = "2.4.0";
+const APP_VERSION = "2.4.1";
 
 const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const DIAS = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
@@ -197,7 +197,7 @@ function recalcular(j) {
   j.horasNormales = hn; j.horasNocturnas = noc; j.horasFestivas = fes; j.horasExtra = ext;
   j.horasTotales = total; j.horasPagables = total;
 
-  const tar = tarifaJornada(j);   // precio del contrato si lo tiene; si no, tarifa del servicio
+  const tar = tarifaJornada(j);   // precio de la jornada; si no, del contrato; si no, tarifa del servicio
   const tN = tar.n, tNo = tar.noc || tN, tF = tar.fes || tN, tE = tar.ext || tN;
   j.plusTransporte = num(j.plusTransporte) || tar.pt; j.plusDesplazamiento = num(j.plusDesplazamiento) || tar.pd;
   const dietas = num(j.dietas), propinas = num(j.propinas);
@@ -231,7 +231,7 @@ function nuevaJornada(p) {
     horasNormales: 0, horasNocturnas: 0, horasFestivas: 0, horasExtra: 0,
     plusTransporte: 0, plusDesplazamiento: 0, dietas: 0, propinas: 0,
     estadoJornada: "Confirmada", estadoCobro: "Pendiente de cobro", estadoParte: "Sin enviar",
-    contacto: "", referencia: "", contratoRef: "", incidencia: "", pagoId: null, nominaId: null, observaciones: "",
+    contacto: "", referencia: "", contratoRef: "", precioHora: "", incidencia: "", pagoId: null, nominaId: null, observaciones: "",
     createdAt: new Date().toISOString()
   }, p || {}));
 }

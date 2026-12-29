@@ -169,8 +169,16 @@ function avisarJornada(j) {
 const esMensual = c => c?.modalidad === "mensual";
 const contratoMensualDe = j => { const c = contratoDe(j); return esMensual(c) ? c : null; };
 /* tarifas de una jornada: manda el precio del contrato; si no tiene, la tarifa del servicio */
+/* precio puesto a mano en una jornada desde Registro (con sueldo mensual no se aplica) */
+const precioPropio = j => num(j.precioHora) > 0 && !contratoMensualDe(j) ? num(j.precioHora) : 0;
+function pistaPrecio(j) {
+  if (contratoMensualDe(j)) return "sueldo mensual";
+  const b = { ...j, precioHora: "" }, n = tarifaJornada(b).n, c = contratoDe(b);
+  return n ? `${fmtNum(n)} (${c && num(c.precioHora) > 0 ? "contrato" : "servicio"})` : "p. ej. 12,59";
+}
 function tarifaJornada(j) {
-  const t = tarifaEfectiva(getServ(j.servicioId), j.ettId, j.fecha), c = contratoDe(j), p = c && !esMensual(c) ? num(c.precioHora) : 0;
+  const t = tarifaEfectiva(getServ(j.servicioId), j.ettId, j.fecha), c = contratoDe(j);
+  const p = precioPropio(j) || (c && !esMensual(c) ? num(c.precioHora) : 0);   // jornada > contrato > servicio
   if (!(p > 0)) return t;
   const alMenos = x => x > p ? x : 0;                        // nocturna/festiva/extra: solo si el servicio paga más que el contrato
   return { ...t, n: p, noc: alMenos(t.noc), fes: alMenos(t.fes), ext: alMenos(t.ext) };
@@ -215,7 +223,7 @@ function repartirMensuales() {
     });
   });
 }
-const notaTarifa = j => contratoMensualDe(j) ? "parte del sueldo mensual, repartido por horas" : fmtNum(j.tarifaAplicada, 3) + " €/h";
+const notaTarifa = j => contratoMensualDe(j) ? "parte del sueldo mensual, repartido por horas" : fmtNum(j.tarifaAplicada, 3) + " €/h" + (precioPropio(j) ? ", precio de esta jornada" : "");
 /* período de nómina de una jornada: el mes si el contrato es mensual, la semana si es por horas */
 function periodoNomina(j) { const c = contratoMensualDe(j); return c ? { ...periodoMensual(c, mesDe(j.fecha)), ct: c.id } : semanaDe(j.fecha); }
 const tocaNomina = j => !j.nominaId && (contratoMensualDe(j) ? periodoNomina(j).hasta < hoyISO() : j.fecha < addDays(hoyISO(), -6));
