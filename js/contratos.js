@@ -19,9 +19,16 @@ const etiquetaContrato = c => (c.numero ? "Nº " + c.numero : "Contrato sin núm
 const cubre = (c, f) => (!c.desde || c.desde <= f) && (!c.hasta || c.hasta >= f);
 
 /* ¿el contrato vale para esta jornada? (misma ETT, fecha dentro, y servicio / centro si el contrato los fija) */
-const aplicaA = (c, j) => c.ettId === j.ettId && cubre(c, j.fecha) && (!c.hotelId || c.hotelId === j.hotelId) && (!c.servicioId || c.servicioId === j.servicioId);
-/* contrato que cubre una jornada: gana el más concreto (servicio, luego centro) */
+const valePara = (c, j) => c.ettId === j.ettId && cubre(c, j.fecha) && (!c.hotelId || c.hotelId === j.hotelId) && (!c.servicioId || c.servicioId === j.servicioId);
+/* contrato elegido a mano en la jornada: manda mientras siga siendo de su ETT y servicio y cubra ese día */
+function contratoFijado(j) {
+  const c = j.contratoId ? getContrato(j.contratoId) : null;
+  return c && c.ettId === j.ettId && cubre(c, j.fecha) && (!c.servicioId || c.servicioId === j.servicioId) ? c : null;
+}
+const aplicaA = (c, j) => { const f = contratoFijado(j); return f ? f.id === c.id : valePara(c, j); };
+/* contrato que cubre una jornada: el elegido a mano o, si no, el más concreto (servicio, luego centro) */
 function contratoDe(j) {
+  const fijo = contratoFijado(j); if (fijo) return fijo;
   const peso = c => (c.servicioId ? 2 : 0) + (c.hotelId ? 1 : 0); let mejor = null;
   (S.contratos || []).forEach(c => { if (aplicaA(c, j) && (!mejor || peso(c) > peso(mejor))) mejor = c; });
   return mejor;
@@ -86,6 +93,7 @@ function analizar() {
     }
     const c = contratoDe(j);
     if (!c) { addJ(j, "warn", `El contrato vigente (${etiquetaContrato(cub[0])}) es de otro ${cub[0].servicioId && cub[0].servicioId !== j.servicioId ? "servicio" : "centro de trabajo"}`); return; }
+    if (j.contratoId && getContrato(j.contratoId) && !contratoFijado(j)) addJ(j, "warn", `El contrato elegido (${etiquetaContrato(getContrato(j.contratoId))}) ya no vale para este día: se usa ${etiquetaContrato(c)}`);
     if (!c.altaSS) addJ(j, "warn", `${etiquetaContrato(c)}: sin alta SSS registrada`);
     else if (j.fecha < c.altaSS) addJ(j, "error", `Trabajado antes del alta en la SSS (alta ${dmy(c.altaSS)})`);
     if (c.bajaSS && j.fecha > c.bajaSS) addJ(j, "error", `Trabajado después de la baja en la SSS (baja ${dmy(c.bajaSS)})`);
@@ -293,7 +301,45 @@ function listaContratosHTML() {
     return `<div class="item"><span class="ico">${ico}</span><div><b>${esc(etiquetaContrato(c))}</b><small>${esc(getEtt(c.ettId)?.nombre || "")}${getServ(c.servicioId) ? " · " + esc(getServ(c.servicioId).nombre) : ""}${resumenPago(c)} · ${c.desde ? fechaDMY(c.desde) : "?"} → ${c.hasta ? fechaDMY(c.hasta) : "indefinido"}${d.dias ? ` (${d.dias} d)` : ""} · alta SSS ${c.altaSS ? fechaDMY(c.altaSS) : "—"} · baja ${c.bajaSS ? fechaDMY(c.bajaSS) : "—"} · ${d.jornadas} jornadas, ${fmtNum(d.horas)} h</small></div><button class="chip" data-act="contrato-ed" data-id="${c.id}">Editar</button></div>`;
   }).join("");
 }
-function editarContrato(id, pre) {
+/* ---- elegir contrato desde la jornada ---- */
+function opcionesContratoJornada(b) {
+  const cs = [...(S.contratos || [])].sort((x, y) => (y.desde || "").localeCompare(x.desde || "")), fijo = contratoFijado(b), auto = contratoDe({ ...b, contratoId: "" });
+  const nom = c => c.numero || c.ident ? etiquetaContrato(c) : "Sin número";
+  const txt = c => [getEtt(c.ettId)?.nombre || "", nom(c), getServ(c.servicioId)?.nombre, `${c.desde ? fechaDMY(c.desde) : "…"} a ${c.hasta ? fechaDMY(c.hasta) : "indefinido"}`, esMensual(c) ? money(c.brutoMes) + "/mes" : num(c.precioHora) > 0 ? money(c.precioHora) + "/h" : ""].filter(Boolean).join(" · ");
+  const op = (c, no) => `<option value="${c.id}"${fijo === c ? " selected" : ""}${no ? " disabled" : ""}>${esc(txt(c))}</option>`;
+  const si = cs.filter(c => cubre(c, b.fecha)), no = cs.filter(c => !cubre(c, b.fecha));
+  return `<option value=""${fijo ? "" : " selected"}>Automático (${auto ? esc((getEtt(auto.ettId)?.nombre || "") + " · " + nom(auto)) : "ningún contrato vale para este día"})</option>` +
+    (si.length ? `<optgroup label="Vigentes ese día">${si.map(c => op(c)).join("")}</optgroup>` : "") + (no.length ? `<optgroup label="No vigentes ese día">${no.map(c => op(c, true)).join("")}</optgroup>` : "") +
+    (S.etts.length ? `<optgroup label="Crear"><option value="__cont">＋ Nuevo contrato…</option></optgroup>` : "");
+}
+/* servicio que encaja con el contrato: el suyo; si no fija ninguno, el actual, el de su centro, el último usado o el primero de la ETT */
+function servicioDeContrato(c, actual) {
+  if (c.servicioId) return getServ(c.servicioId) || null;
+  const l = S.servicios.filter(s => s.ettId === c.ettId), a = l.find(s => s.id === actual), h = c.hotelId ? l.filter(s => s.hotelId === c.hotelId) : [];
+  if (a && (!h.length || h.includes(a))) return a; if (h.length) return h[0];
+  const u = S.jornadas.filter(j => l.some(s => s.id === j.servicioId)).sort((x, y) => y.fecha.localeCompare(x.fecha))[0];
+  return u ? getServ(u.servicioId) : l.find(s => s.activo !== false) || l[0] || null;
+}
+/* aplica un contrato a los datos de una jornada sin guardar; devuelve false si falta su servicio */
+function ponerContrato(b, c) {
+  b.contratoId = c.id; if (esMensual(c) || num(c.precioHora) > 0) b.precioHora = "";     // se usa el precio del contrato
+  const s = servicioDeContrato(c, b.servicioId); if (!s) return false;
+  b.servicioId = s.id; b.ettId = s.ettId; b.hotelId = s.hotelId || null; return true;
+}
+function elegirContratoJornada(v) {
+  leerEditor(); const { j, base } = ui.ed;
+  const volver = () => abrirEditor(j, base.fecha, base);
+  const aplicar = c => {
+    if (ponerContrato(base, c)) return volver();
+    toast("Esa ETT aún no tiene servicio: créalo para usar el contrato", "err");
+    editarServicio(null, { ettId: c.ettId, cancelar: () => { base.contratoId = ""; volver(); }, listo: () => { ponerContrato(base, c); volver(); } });
+  };
+  if (v === "__cont") return editarContrato(null, { ettId: base.ettId || S.etts[0].id, servicioId: base.servicioId || "", desde: base.fecha }, { cancelar: volver, listo: c => cubre(c, base.fecha) ? aplicar(c) : (volver(), toast("Contrato guardado, pero no cubre el día de esta jornada", "err")) });
+  if (!v) { base.contratoId = ""; return volver(); }
+  const c = getContrato(v); if (c) aplicar(c);
+}
+function editarContrato(id, pre, vuelta) {   // vuelta: { listo(contrato), cancelar() } si se abre desde la jornada
+  ui.vueltaCont = vuelta || null;
   const c = id ? getContrato(id) : null;
   ui.ec = c ? { ...c } : Object.assign({ id: null, ettId: S.etts[0]?.id || "", numero: "", ident: "", tipo: TIPOS_CONTRATO[0], hotelId: "", servicioId: "", modalidad: "horas", precioHora: "", brutoMes: "", complementos: [], dedPct: {}, desde: "", hasta: "", horasSemana: "", altaSS: "", bajaSS: "", notas: "" }, pre || {});
   const w = ui.ec; w.modalidad = w.modalidad || "horas"; w.complementos = (w.complementos || []).map(x => ({ ...x })); w.dedPct = { ...(w.dedPct || {}) };
@@ -311,7 +357,7 @@ function editarContrato(id, pre) {
     <label>Horas semanales pactadas (opcional)<input type="number" min="0" step="0.5" data-c="horasSemana" value="${w.horasSemana ?? ""}" placeholder="40"></label>
     <label>Notas<input type="text" data-c="notas" value="${esc(w.notas || "")}"></label>
     <div id="ec-prev"></div>
-    <div class="row end">${c ? `<button class="btn danger ghost" data-act="contrato-del">Eliminar</button>` : ""}<button class="btn" data-act="contrato-guardar">Guardar contrato</button></div></div>`);
+    <div class="row end">${c ? `<button class="btn danger ghost" data-act="contrato-del">Eliminar</button>` : ""}<button class="btn" data-act="contrato-guardar">Guardar contrato</button></div></div>`, vuelta?.cancelar);
   const prev = e => {
     const k = e?.target?.dataset?.c;
     if (k === "servicioId") { const s = getServ(e.target.value); if (s?.ettId) $('[data-c="ettId"]', $("#ec")).value = s.ettId; }
@@ -339,7 +385,8 @@ Object.assign(ACT, {
     if (esMensual(w) && !(num(w.brutoMes) > 0)) return toast("Indica el bruto del mes", "err");
     const { prev, ...datos } = w; S.contratos = S.contratos || [];
     if (datos.id) { const i = S.contratos.findIndex(x => x.id === datos.id); S.contratos[i] = datos; } else { datos.id = uid(); S.contratos.push(datos); }
-    S.jornadas.forEach(recalcular); guardar(); cerrarModal(); render(); toast("Contrato guardado", "ok"); setTimeout(() => { const { e, w: ww } = resumenIncidencias(); if (e || ww) toast(`⚠ Quedan ${e + ww} incidencia(s) en total: mira Revisión`, e ? "err" : ""); }, 400);
+    const v = ui.vueltaCont; ui.vueltaCont = null;
+    S.jornadas.forEach(recalcular); guardar(); cerrarModal(); render(); if (v) { toast("Contrato guardado", "ok"); return v.listo(getContrato(datos.id)); } toast("Contrato guardado", "ok"); setTimeout(() => { const { e, w: ww } = resumenIncidencias(); if (e || ww) toast(`⚠ Quedan ${e + ww} incidencia(s) en total: mira Revisión`, e ? "err" : ""); }, 400);
   },
   "contrato-del"() { const c = ui.ec; confirmar("¿Eliminar este contrato? Las jornadas no se borran.", () => { S.contratos = S.contratos.filter(x => x.id !== c.id); S.jornadas.forEach(recalcular); guardar(); cerrarModal(); render(); }, "Eliminar"); },
   "ec-add"() { leerContrato(); ui.ec.complementos.push({ nombre: "Nuevo complemento", importe: 0, cotiza: true }); pintarPagoContrato(); ui.ec.prev(); },

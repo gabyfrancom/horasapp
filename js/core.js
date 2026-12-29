@@ -7,7 +7,7 @@
 const STORAGE_KEY = "horasapp_pro_v1";           // misma clave que la v1: los datos existentes se migran solos
 const BACKUP_PRE_V2 = "horasapp_pro_v1_pre_v2";  // copia de seguridad previa a la migración
 const SCHEMA = 2;
-const APP_VERSION = "2.4.3";
+const APP_VERSION = "2.4.4";
 
 const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const DIAS = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
@@ -231,7 +231,7 @@ function nuevaJornada(p) {
     horasNormales: 0, horasNocturnas: 0, horasFestivas: 0, horasExtra: 0,
     plusTransporte: 0, plusDesplazamiento: 0, dietas: 0, propinas: 0,
     estadoJornada: "Confirmada", estadoCobro: "Pendiente de cobro", estadoParte: "Sin enviar",
-    contacto: "", referencia: "", contratoRef: "", precioHora: "", incidencia: "", pagoId: null, nominaId: null, observaciones: "",
+    contacto: "", referencia: "", contratoRef: "", precioHora: "", contratoId: "", incidencia: "", pagoId: null, nominaId: null, observaciones: "",
     createdAt: new Date().toISOString()
   }, p || {}));
 }

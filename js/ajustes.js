@@ -259,6 +259,7 @@ const ACT = {
     const { j, nueva, base } = ui.ed; leerEditor();
     if (!base.servicioId) return toast("Elige un servicio", "err");
     if (!tramosDe(base).length) return toast("Indica la entrada y la salida", "err");
+    if (!contratoFijado(base)) base.contratoId = "";
     const tt = getTurno($(`[data-f="turno"]`, $("#ed")).value); const t = tt && tramosKey(tt.tramos) === tramosKey(tramosDe(base)) ? tt.id : ""; base.turnoId = t || null;
     const real = j || base; Object.assign(real, base); if (!t) real.turnoId = turnoDeJornada(real)?.id || null; recalcular(real);
     if (nueva) S.jornadas.push(real);
@@ -396,6 +397,8 @@ function iniciarEventos() {
     if (t.id === "file-imp" && t.files[0]) { importarArchivo(t.files[0]); t.value = ""; }
     if (t.closest("#ed")) {
       if (t.dataset.f === "servicioId" && t.value.startsWith("__")) return crearDesdeJornada(t.value);
+      if (t.dataset.f === "contratoId") return elegirContratoJornada(t.value);
+      if (t.dataset.f === "servicioId" || t.dataset.f === "fecha") { leerEditor(); $('[data-f="contratoId"]', $("#ed")).innerHTML = opcionesContratoJornada(ui.ed.base); }
       if (t.dataset.f === "turno") { const tt = getTurno(t.value); if (tt) { const b = ui.ed.base; aplicarTurno(b, tt); [["horaEntrada", b.horaEntrada], ["horaSalida", b.horaSalida], ["horaEntrada2", b.horaEntrada2], ["horaSalida2", b.horaSalida2], ["descanso", b.descanso]].forEach(([f, v]) => { $(`[data-f="${f}"]`, $("#ed")).value = v || (f === "descanso" ? 0 : ""); }); } }
       ui.ed.calc();
     }

@@ -282,9 +282,9 @@ async function procesarOrdenes(files) {
 }
 const docsContratoHTML = c => `<div class="sec-docs"><h4>📎 Orden de servicio / contrato</h4>${(c.adjuntos || []).map(a => `<div class="item"><span class="ico">${a.tipo === "pdf" ? "📄" : "🖼️"}</span><div><b>${esc(a.nombre)}</b><small>${fmtNum(a.size / 1024, 0)} KB${a.nube ? " · ☁️" : ""}</small></div><button class="chip" data-act="ct-ver" data-cid="${c.id}" data-aid="${a.id}">Ver</button><button class="chip" data-act="ct-del-adj" data-cid="${c.id}" data-aid="${a.id}" aria-label="Quitar">✕</button></div>`).join("") || `<p class="hint">Guarda aquí el PDF o la foto de la orden de servicio / contrato.</p>`}<div class="row"><button class="btn ghost" data-act="ct-add" data-cid="${c.id}">＋ Adjuntar PDF o foto</button></div></div>`;
 const _editarContrato0 = editarContrato;
-editarContrato = function (id, pre) {
+editarContrato = function (id, pre, vuelta) {
   const c = id ? getContrato(id) : null; if (c) c.adjuntos = c.adjuntos || [];
-  _editarContrato0(id, pre);
+  _editarContrato0(id, pre, vuelta);
   if (c) { const f = $("#ec .row.end"); if (f) f.insertAdjacentHTML("beforebegin", docsContratoHTML(c)); }
 };
 const _lista0 = listaContratosHTML;

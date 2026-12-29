@@ -152,6 +152,7 @@ function abrirEditor(j, iso, preset) {
   <div class="form" id="ed">
     <label>Fecha<input type="date" data-f="fecha" value="${base.fecha}"></label>
     <label>Servicio / ETT<select data-f="servicioId">${getServ(base.servicioId) ? "" : `<option value="">Elige o crea uno</option>`}${optsServ}<optgroup label="Crear">${S.etts.length ? `<option value="__serv">＋ Nuevo servicio…</option>` : ""}<option value="__ett">＋ Nueva ETT y su servicio…</option></optgroup></select></label>
+    <label>Contrato<select data-f="contratoId">${opcionesContratoJornada(base)}</select></label>
     <label>Turno<select data-f="turno"><option value="">Horario propio</option>${S.turnos.map(x => `<option value="${x.id}"${t && t.id === x.id ? " selected" : ""}>${esc(turnoEtiqueta(x))}</option>`).join("")}</select></label>
     <div class="g4"><label>Entrada 1<input type="time" data-f="horaEntrada" value="${base.horaEntrada || ""}"></label><label>Salida 1<input type="time" data-f="horaSalida" value="${base.horaSalida || ""}"></label>
     <label>Entrada 2<input type="time" data-f="horaEntrada2" value="${base.horaEntrada2 || ""}"></label><label>Salida 2<input type="time" data-f="horaSalida2" value="${base.horaSalida2 || ""}"></label></div>
