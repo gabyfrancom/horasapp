@@ -7,7 +7,7 @@
 const STORAGE_KEY = "horasapp_pro_v1";           // misma clave que la v1: los datos existentes se migran solos
 const BACKUP_PRE_V2 = "horasapp_pro_v1_pre_v2";  // copia de seguridad previa a la migración
 const SCHEMA = 2;
-const APP_VERSION = "2.5.0";
+const APP_VERSION = "2.6.0";
 
 const MESES = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
 const DIAS = ["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"];
@@ -419,41 +419,48 @@ function pasoV2(st, log) {
 /* ============================================================
    REVISIÓN — validación de datos
    ============================================================ */
-function auditar() {
-  const out = [], add = (nivel, titulo, detalle, accion) => out.push({ nivel, titulo, detalle, accion });
+/* Incidencias borradas: se calculan solas, así que borrar = recordar su clave en S.descartadas.
+   La clave lleva los datos del aviso: si esos datos cambian, es una incidencia nueva y vuelve a salir. */
+const estaBorrada = clave => !!(S.descartadas && S.descartadas[clave]);
+function borrarIncidencias(items) { S.descartadas = S.descartadas || {}; items.forEach(x => x.claves.forEach(k => { S.descartadas[k] = 1; })); }
+function restaurarIncidencias(items) { items.forEach(x => x.claves.forEach(k => { delete S.descartadas?.[k]; })); }
+
+/* cada ítem lleva claves (qué se borra) y anio ("" si no depende de una fecha); borradas = true devuelve solo las borradas */
+function auditar(borradas = false) {
+  const out = [], add = (nivel, titulo, detalle, accion, clave, fecha) => out.push({ nivel, titulo, detalle, accion, claves: [clave], anio: (fecha || "").slice(0, 4) });
   const hoy = hoyISO();
   /* nóminas: horas pagadas vs registradas */
   const porMes = new Map();
   [...S.nominas].sort((a, b) => a.desde.localeCompare(b.desde)).forEach(n => {
     const Hr = horasRegistradas(n), Hp = num(n.horasPagadas), ett = getEtt(n.ettId)?.nombre || "";
     const m = mesDe(n.desde), a = porMes.get(m + "|" + n.ettId) || { Hp: 0, Hr: 0, m, ett }; a.Hp += Hp; a.Hr += Hr; porMes.set(m + "|" + n.ettId, a);
-    if (Math.abs(Hp - Hr) > 0.01 && !n.estimada) add("warn", `Nómina ${rangoTxt(n.desde, n.hasta)} · ${ett}: paga ${fmtH(Hp)} y hay ${fmtH(Hr)} registradas`, `Diferencia ${Hp - Hr > 0 ? "+" : ""}${fmtNum(Hp - Hr)} h. En el detalle por día aparece como “Ajuste”.`, { t: "nomina", id: n.id });
-    else if (Math.abs(Hp - Hr) > 0.01) add("warn", `Nómina ${rangoTxt(n.desde, n.hasta)} · ${ett}: horas pagadas (estimadas ${fmtH(Hp)}) ≠ registradas (${fmtH(Hr)})`, "Deducida del importe cobrado. Si tienes el PDF, edita la nómina con las horas reales.", { t: "nomina", id: n.id });
-    if (n.cuadra === false) add("warn", `Nómina ${rangoTxt(n.desde, n.hasta)} · ${ett}: el desglose no cuadra con lo cobrado`, `Calculado ${fmtEur(n.liquido)} · cobrado ${fmtEur(n.liquidoReal)}. Ajusta complementos/deducciones con el PDF.`, { t: "nomina", id: n.id });
+    if (Math.abs(Hp - Hr) > 0.01 && !n.estimada) add("warn", `Nómina ${rangoTxt(n.desde, n.hasta)} · ${ett}: paga ${fmtH(Hp)} y hay ${fmtH(Hr)} registradas`, `Diferencia ${Hp - Hr > 0 ? "+" : ""}${fmtNum(Hp - Hr)} h. En el detalle por día aparece como “Ajuste”.`, { t: "nomina", id: n.id }, `n|${n.id}|horas|${Hp.toFixed(2)}|${Hr.toFixed(2)}`, n.desde);
+    else if (Math.abs(Hp - Hr) > 0.01) add("warn", `Nómina ${rangoTxt(n.desde, n.hasta)} · ${ett}: horas pagadas (estimadas ${fmtH(Hp)}) ≠ registradas (${fmtH(Hr)})`, "Deducida del importe cobrado. Si tienes el PDF, edita la nómina con las horas reales.", { t: "nomina", id: n.id }, `n|${n.id}|horas|${Hp.toFixed(2)}|${Hr.toFixed(2)}`, n.desde);
+    if (n.cuadra === false) add("warn", `Nómina ${rangoTxt(n.desde, n.hasta)} · ${ett}: el desglose no cuadra con lo cobrado`, `Calculado ${fmtEur(n.liquido)} · cobrado ${fmtEur(n.liquidoReal)}. Ajusta complementos/deducciones con el PDF.`, { t: "nomina", id: n.id }, `n|${n.id}|cuadre|${num(n.liquidoReal).toFixed(2)}`, n.desde);
   });
-  porMes.forEach(a => { if (Math.abs(a.Hp - a.Hr) <= 0.01) add("ok", `${nombreMes(a.m)} · ${a.ett}: horas pagadas = horas registradas (${fmtH(a.Hp)})`, "El mes cuadra aunque las semanas se corten distinto."); else add("warn", `${nombreMes(a.m)} · ${a.ett}: pagadas ${fmtH(a.Hp)} · registradas ${fmtH(a.Hr)}`, `Diferencia ${fmtNum(a.Hp - a.Hr)} h en las nóminas ya registradas del mes.`); });
+  porMes.forEach((a, k) => { const clave = `m|${k}|${a.Hp.toFixed(2)}|${a.Hr.toFixed(2)}`; if (Math.abs(a.Hp - a.Hr) <= 0.01) add("ok", `${nombreMes(a.m)} · ${a.ett}: horas pagadas = horas registradas (${fmtH(a.Hp)})`, "El mes cuadra aunque las semanas se corten distinto.", null, clave, a.m); else add("warn", `${nombreMes(a.m)} · ${a.ett}: pagadas ${fmtH(a.Hp)} · registradas ${fmtH(a.Hr)}`, `Diferencia ${fmtNum(a.Hp - a.Hr)} h en las nóminas ya registradas del mes.`, null, clave, a.m); });
   /* semanas pasadas sin nómina */
   const sin = new Map();
   S.jornadas.filter(tocaNomina).forEach(j => { const s = periodoNomina(j), k = j.ettId + "|" + s.desde + "|" + (s.ct || ""); const a = sin.get(k) || { ett: j.ettId, s, h: 0, n: 0 }; a.h += num(j.horasTotales); a.n++; sin.set(k, a); });
-  [...sin.values(), ...sueldosSinNomina()].sort((a, b) => a.s.desde.localeCompare(b.s.desde)).forEach(a => add("info", `Sin nómina: ${rangoTxt(a.s.desde, a.s.hasta)} · ${getEtt(a.ett)?.nombre || "?"} (${a.s.ct ? "sueldo mensual" : `${a.n} jornadas, ${fmtH(a.h)}`})`, a.s.ct ? "Contrato mensual: registra la nómina del mes." : "Registra la nómina de esa semana para repartirla por días.", { t: "nueva-nomina", ett: a.ett, ct: a.s.ct, desde: a.s.desde, hasta: a.s.hasta }));
+  [...sin.values(), ...sueldosSinNomina()].sort((a, b) => a.s.desde.localeCompare(b.s.desde)).forEach(a => add("info", `Sin nómina: ${rangoTxt(a.s.desde, a.s.hasta)} · ${getEtt(a.ett)?.nombre || "?"} (${a.s.ct ? "sueldo mensual" : `${a.n} jornadas, ${fmtH(a.h)}`})`, a.s.ct ? "Contrato mensual: registra la nómina del mes." : "Registra la nómina de esa semana para repartirla por días.", { t: "nueva-nomina", ett: a.ett, ct: a.s.ct, desde: a.s.desde, hasta: a.s.hasta }, `sn|${a.ett}|${a.s.desde}|${a.s.ct || ""}|${a.s.ct ? "" : a.n}`, a.s.desde));
   /* nóminas duplicadas por solapamiento */
   const ns = [...S.nominas];
   for (let i = 0; i < ns.length; i++) for (let k = i + 1; k < ns.length; k++) {
     const A = ns[i], B = ns[k]; if (A.ettId !== B.ettId) continue;
-    const com = A.jornadaIds.filter(id => B.jornadaIds.includes(id)); if (com.length) add("warn", `Nóminas solapadas ${rangoTxt(A.desde, A.hasta)} y ${rangoTxt(B.desde, B.hasta)}`, "Comparten jornadas: probablemente una está duplicada.", { t: "nomina", id: A.id });
+    const com = A.jornadaIds.filter(id => B.jornadaIds.includes(id)); if (com.length) add("warn", `Nóminas solapadas ${rangoTxt(A.desde, A.hasta)} y ${rangoTxt(B.desde, B.hasta)}`, "Comparten jornadas: probablemente una está duplicada.", { t: "nomina", id: A.id }, `so|${A.id}|${B.id}`, A.desde);
   }
   /* turno P con horario distinto al definido */
   const P = S.turnos.find(t => t.id === "t_p" || t.codigo === "P");
   if (P) S.jornadas.filter(j => tramosDe(j).length === 2 && !turnoDeJornada(j)).forEach(j => {
     const hp = horasEntre(...tramosDe(j)[0]) + horasEntre(...tramosDe(j)[1]);
-    if (Math.abs(hp - turnoHoras(P)) < 0.01) add("info", `${fechaDMY(j.fecha)}: partido ${tramosDe(j).map(t => t.join("–")).join(" y ")} (turno P = ${turnoTexto(P)})`, "Mismas horas, distinto horario. Puedes aplicarle el turno P.", { t: "aplicar-turno", id: j.id, turno: P.id });
+    if (Math.abs(hp - turnoHoras(P)) < 0.01) add("info", `${fechaDMY(j.fecha)}: partido ${tramosDe(j).map(t => t.join("–")).join(" y ")} (turno P = ${turnoTexto(P)})`, "Mismas horas, distinto horario. Puedes aplicarle el turno P.", { t: "aplicar-turno", id: j.id, turno: P.id }, `tp|${j.id}|${tramosKey(tramosDe(j))}`, j.fecha);
   });
   /* jornadas sin horas / servicio / tarifa */
   S.jornadas.forEach(j => {
-    if (j.horasTotales <= 0) add("error", `${fechaDMY(j.fecha)}: jornada sin horas`, "Revisa entrada y salida.", { t: "jornada", id: j.id });
-    if (!getServ(j.servicioId)) add("error", `${fechaDMY(j.fecha)}: sin servicio asignado`, "", { t: "jornada", id: j.id });
+    if (j.horasTotales <= 0) add("error", `${fechaDMY(j.fecha)}: jornada sin horas`, "Revisa entrada y salida.", { t: "jornada", id: j.id }, `j|${j.id}|error|Jornada sin horas`, j.fecha);
+    if (!getServ(j.servicioId)) add("error", `${fechaDMY(j.fecha)}: sin servicio asignado`, "", { t: "jornada", id: j.id }, `j|${j.id}|error|Sin servicio asignado`, j.fecha);
   });
   /* complementos de ETT vs valor hora */
-  S.etts.forEach(e => { if (e.conceptos.length) { const s = e.conceptos.reduce((a, c) => a + num(c.valor), 0); if (Math.abs(s - num(S.config.valorHora)) > 0.005 && /tu\s*ett/i.test(e.nombre)) add("warn", `${e.nombre}: los complementos suman ${fmtNum(s, 3)} €/h y el valor hora es ${fmtNum(S.config.valorHora)} €/h`, "Ajusta los complementos en Ajustes → ETT."); } });
-  return out.concat(typeof auditarContratos === "function" ? auditarContratos() : []);
+  S.etts.forEach(e => { if (e.conceptos.length) { const s = e.conceptos.reduce((a, c) => a + num(c.valor), 0); if (Math.abs(s - num(S.config.valorHora)) > 0.005 && /tu\s*ett/i.test(e.nombre)) add("warn", `${e.nombre}: los complementos suman ${fmtNum(s, 3)} €/h y el valor hora es ${fmtNum(S.config.valorHora)} €/h`, "Ajusta los complementos en Ajustes → ETT.", null, `e|${e.id}|${s.toFixed(3)}|${num(S.config.valorHora)}`); } });
+  return out.filter(x => estaBorrada(x.claves[0]) === borradas).concat(typeof auditarContratos === "function" ? auditarContratos(borradas) : []);
 }

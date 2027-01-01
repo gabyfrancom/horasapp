@@ -310,7 +310,12 @@ function vistaRevision() {
   <p class="hint">Validación automática de tus jornadas y nóminas.</p>`;
   if (log.length) h += `<details class="card" open><summary><b>Cambios aplicados al migrar tus datos (${log.length})</b></summary><ul class="log">${log.map(l => `<li>${esc(l)}</li>`).join("")}</ul></details>`;
   if (aplicables.length > 1) h += `<div class="row"><button class="btn ghost" data-act="aplicar-p-todos">Aplicar turno P a los ${aplicables.length} partidos</button></div>`;
-  h += a.map((x, i) => `<div class="rev ${x.nivel}"><span>${ico[x.nivel]}</span><div><b>${esc(x.titulo)}</b>${x.detalle ? `<small>${esc(x.detalle)}</small>` : ""}</div>${x.accion ? `<button class="chip" data-act="rev-accion" data-i="${i}">${{ nomina: "Ver", "nueva-nomina": "Registrar", "aplicar-turno": "Aplicar P", jornada: "Abrir", contrato: "Contrato", "contrato-nuevo": "Añadir", sss: "Vida laboral" }[x.accion.t]}</button>` : ""}</div>`).join("");
-  ui.auditCache = a;
+  const anios = [...new Set(a.map(x => x.anio).filter(Boolean))].sort().reverse();
+  if (anios.length) h += `<div class="row">${anios.map(y => `<button class="btn danger ghost" data-act="rev-borrar-anio" data-anio="${y}">🗑 Borrar todas las de ${y} (${a.filter(x => x.anio === y).length})</button>`).join("")}</div>`;
+  if (!a.length) h += `<div class="empty">No queda nada por revisar.</div>`;
+  h += a.map((x, i) => `<div class="rev ${x.nivel}"><span>${ico[x.nivel]}</span><div><b>${esc(x.titulo)}</b>${x.detalle ? `<small>${esc(x.detalle)}</small>` : ""}</div><div class="rev-a">${x.accion ? `<button class="chip" data-act="rev-accion" data-i="${i}">${{ nomina: "Ver", "nueva-nomina": "Registrar", "aplicar-turno": "Aplicar P", jornada: "Abrir", contrato: "Contrato", "contrato-nuevo": "Añadir", sss: "Vida laboral" }[x.accion.t]}</button>` : ""}<button class="chip bad" data-act="rev-borrar" data-i="${i}" aria-label="Borrar: ${esc(x.titulo)}">🗑 Borrar</button></div></div>`).join("");
+  const b = auditar(true);
+  if (b.length) h += `<details class="card"${ui.verBorradas ? " open" : ""}><summary><b>Incidencias borradas (${b.length})</b></summary><p class="hint">Ya no cuentan como avisos en ninguna pantalla ni en el Excel. Si cambian los datos de una, vuelve a aparecer.</p><div class="row"><button class="btn ghost" data-act="rev-restaurar-todas">Restaurar todas</button></div>${b.map((x, i) => `<div class="rev"><span>${ico[x.nivel]}</span><div><b>${esc(x.titulo)}</b>${x.detalle ? `<small>${esc(x.detalle)}</small>` : ""}</div><div class="rev-a"><button class="chip" data-act="rev-restaurar" data-i="${i}">Restaurar</button></div></div>`).join("")}</details>`;
+  ui.verBorradas = false; ui.auditCache = a; ui.borradasCache = b;
   return h;
 }

@@ -118,7 +118,7 @@ ANALISIS_EXT.push(({ glob, addJ, addC }) => {
     if (!cub.length) addJ(j, "error", "Trabajado sin alta en la SSS (vida laboral)");
     else if (!cub.some(p => { const e = ettDeEmpresa(p.emp); return !e || e === j.ettId; })) addJ(j, "warn", `La SSS tiene el alta de ese día en ${cub[0].emp}, no en ${getEtt(j.ettId)?.nombre || "esta ETT"}`);
   });
-  P.forEach(p => { const st = estadoPeriodo(p); st.avisos.forEach(t => glob.push({ nivel: "warn", titulo: `Vida laboral ${rangoTxt(p.desde, p.hasta)} · ${p.emp}: ${t}`, detalle: t.startsWith("De alta") ? "Si trabajaste esos días falta anotarlos; si no, la ETT te dio de alta sin trabajo." : "", accion: { t: "sss" } })); });
+  P.forEach(p => { const st = estadoPeriodo(p); st.avisos.forEach(t => glob.push({ nivel: "warn", titulo: `Vida laboral ${rangoTxt(p.desde, p.hasta)} · ${p.emp}: ${t}`, detalle: t.startsWith("De alta") ? "Si trabajaste esos días falta anotarlos; si no, la ETT te dio de alta sin trabajo." : "", accion: { t: "sss" }, clave: `s|${p.emp}|${p.desde}|${p.hasta}|${t}`, fecha: p.desde })); });
   (S.contratos || []).forEach(c => {
     const mios = P.filter(p => { const e = ettDeEmpresa(p.emp); return !e || e === c.ettId; });
     if (c.altaSS && c.altaSS >= R.min && c.altaSS <= R.max && !mios.some(p => p.desde <= c.altaSS && p.hasta >= c.altaSS)) addC(c, "warn", `El alta SSS indicada (${dmy(c.altaSS)}) no figura en la vida laboral`);
