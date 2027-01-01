@@ -249,7 +249,7 @@ function importarArchivo(file) {
    ACCIONES (delegación de eventos)
    ============================================================ */
 const ACT = {
-  cerrar(a, e) { if (e.target.closest(".sheet") && !e.target.closest(".x") && !a.classList.contains("x")) return; const b = ui.modalBack; cerrarModal(); b && b(); },
+  cerrar(a, e) { if (a.classList.contains("sheet-bg") && e.target.closest(".sheet")) return; const b = ui.modalBack; cerrarModal(); b && b(); },
   mes(a) { ui.mes = addMeses(ui.mes, +a.dataset.d); render(); },
   "mes-hoy"() { ui.mes = mesDe(hoyISO()); render(); },
   "ir-mes"(a) { ui.mes = a.dataset.mes; ui.tab = "registro"; render(); },

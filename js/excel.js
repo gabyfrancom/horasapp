@@ -45,7 +45,7 @@ function hojaMes(wb, ym, nombre, liqDia) {
   for (let c = NC + 1; c <= NC + 6; c++) ws.getColumn(c).style = { fill: xlFill(XL.bg) };
   const sem = semanasDelMes(ym), semDe = {}; sem.forEach(s => s.dias.forEach(d => semDe[d] = s.n));
   /* filas de datos */
-  const filas = [];
+  const filas = sueldosMes(ym).map(s => ({ s }));            // el sueldo mensual, en su propia fila al principio
   sem.forEach(s => s.dias.forEach(d => { const js = jornadasDia(d); if (!js.length) filas.push({ d, j: null }); else js.forEach(j => filas.push({ d, j })); }));
   const R0 = 5, RL = R0 + filas.length - 1;
   /* título */
@@ -59,8 +59,16 @@ function hojaMes(wb, ym, nombre, liqDia) {
   COLS.forEach(([t], i) => { const k = ws.getCell(4, i + 1); k.value = t; k.fill = xlFill(XL.head); k.font = { name: "Arial", size: 10, bold: true, color: { argb: XL.txt } }; k.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; k.border = xlBorde(XL.borde); });
   /* datos */
   let sumK = 0, sumL = 0, sumN = 0, sumP = 0, sumQ = 0, sumS = 0, sumT = 0, sumW = 0, nInc = 0;
-  filas.forEach(({ d, j }, idx) => {
+  filas.forEach(({ d, j, s }, idx) => {
     const r = R0 + idx, row = ws.getRow(r); row.height = 20;
+    if (s) {
+      const M = s.M, liq = s.nom ? num(s.nom.liquido) : null, eur = '#,##0.00 "€"', lib = libresDe(s.c, ym).length;
+      const V = { sem: "Mes", dia: "Sueldo", emp: getEtt(s.c.ettId)?.nombre || "", centro: getServ(s.c.servicioId)?.nombre || "", contrato: s.c.numero || "s/n", turno: "Mensual", importe: M.bruto, obs: `Sueldo mensual · ${rangoTxt(s.desde, s.hasta)}${M.dias < M.total ? ` (${M.dias} de ${M.total} días)` : ""} · ${lib} día(s) libre(s)`, ded: M.ded.total, neto: { formula: `${CL("importe")}${r}-${CL("ded")}${r}`, result: M.neto }, estado: s.nom ? (s.nom.estado === "Cobrada" ? "Cobrada" : "Pendiente de cobro") : s.pagado ? "Cobrada" : "Sin nómina", nomina: s.nom ? rangoTxt(s.nom.desde, s.nom.hasta) : "", liq };
+      for (let c = 1; c <= NC; c++) estiloBase(ws.getCell(r, c), { fill: XL.libre, color: XL.titulo, bold: true });
+      Object.entries(V).forEach(([k, v]) => { const x = ws.getCell(r, CI[k]); x.value = v; if (["importe", "ded", "neto", "liq"].includes(k)) x.numFmt = eur; if (k === "obs") x.alignment = { vertical: "middle", horizontal: "left" }; });
+      sumN += M.bruto; sumS += M.ded.total; sumT += M.neto; sumW += liq || 0; return;
+    }
+    const men = !!(j && contratoMensualDe(j)), IMP = j ? importePropio(j) : 0, DED = men ? 0 : j ? j.deducciones : 0;   // la paga de estas jornadas ya está en la fila del sueldo
     const dow = parseISO(d).getDay();
     const libre = !j, fill = libre ? XL.libre : XL.bg, tx = libre ? XL.gris : XL.txt;
     const set = (c, v, o = {}) => { const k = ws.getCell(r, c); k.value = v; estiloBase(k, { fill, color: o.color || tx, h: o.h }); if (o.fmt) k.numFmt = o.fmt; return k; };
@@ -78,18 +86,18 @@ function hojaMes(wb, ym, nombre, liqDia) {
     set(CI.horas, { formula: `IF(${E1}${r}="","",ROUND((MOD(${S1}${r}-${E1}${r},1)+IF(${E2}${r}="",0,MOD(${S2}${r}-${E2}${r},1)))*24-${DE}${r}/60,2))`, result: j.horasTotales }, { fmt: "0.00" });
     const kx = set(CI.extra, num(j.horasExtra), { fmt: "0.00" }); kx.fill = xlFill(XL.extra);
     set(CI.turno, tipoTurnoDia(j));
-    set(CI.importe, { formula: `IF(${HO}${r}="","",ROUND(${HO}${r}*${EU}${r},2))`, result: j.brutoEstimado }, { fmt: '#,##0.00 "€"' });
+    set(CI.importe, { formula: `IF(${HO}${r}="","",ROUND(${HO}${r}*${EU}${r},2))`, result: IMP }, { fmt: '#,##0.00 "€"' });
     const ki = set(CI.inc, inc.map(x => ({ error: "⛔ ", warn: "⚠ ", info: "ℹ " }[x.nivel]) + x.txt).join("\n"), { h: "left", wrap: true });
     if (lv) { const [f, c] = lv === "error" ? [XL.err, XL.errTxt] : lv === "warn" ? [XL.warn, XL.warnTxt] : [XL.info, XL.infoTxt]; ki.fill = xlFill(f); ki.font = { name: "Arial", size: 10, bold: lv !== "info", color: { argb: c } }; const kf = ws.getCell(r, CI.fecha); kf.fill = xlFill(f); kf.font = { name: "Arial", size: 10, bold: true, color: { argb: c } }; const nl = inc.reduce((n, x) => n + Math.ceil((x.txt.length + 2) / 62), 0); if (nl > 1) row.height = Math.min(8 + 13.5 * nl, 120); }
     set(CI.obs, observacionAuto(j), { color: XL.azul, h: "left" });
     set(CI.noct, num(j.horasNocturnas), { color: XL.azulH, fmt: "0.00" }); set(CI.fest, num(j.horasFestivas), { color: XL.azulH, fmt: "0.00" });
-    set(CI.eur, +(j.brutoEstimado / (j.horasTotales || 1)).toFixed(contratoMensualDe(j) ? 6 : 3), { color: XL.azulH, fmt: '0.000 "€"' });
-    set(CI.ded, j.deducciones, { fmt: '#,##0.00 "€"' });
-    set(CI.neto, { formula: `IF(${IM}${r}="","",${IM}${r}-${CL("ded")}${r})`, result: r2(j.brutoEstimado - j.deducciones) }, { fmt: '#,##0.00 "€"' });
+    set(CI.eur, +(IMP / (j.horasTotales || 1)).toFixed(men ? 6 : 3), { color: XL.azulH, fmt: '0.000 "€"' });
+    set(CI.ded, DED, { fmt: '#,##0.00 "€"' });
+    set(CI.neto, { formula: `IF(${IM}${r}="","",${IM}${r}-${CL("ded")}${r})`, result: r2(IMP - DED) }, { fmt: '#,##0.00 "€"' });
     set(CI.estado, j.nominaId ? (getNomina(j.nominaId)?.estado === "Cobrada" ? "Cobrada" : "Pendiente de cobro") : "Sin nómina");
     const nm = getNomina(j.nominaId); set(CI.nomina, nm ? `${rangoTxt(nm.desde, nm.hasta)}` : "");
     const ld = liqDia.get(j.id); set(CI.liq, ld === undefined ? null : r2(ld), { fmt: '#,##0.00 "€"' });
-    sumK += j.horasTotales; sumL += num(j.horasExtra); sumN += j.brutoEstimado; sumP += num(j.horasNocturnas); sumQ += num(j.horasFestivas); sumS += j.deducciones; sumT += j.brutoEstimado - j.deducciones; sumW += ld || 0;
+    sumK += j.horasTotales; sumL += num(j.horasExtra); sumN += IMP; sumP += num(j.horasNocturnas); sumQ += num(j.horasFestivas); sumS += DED; sumT += IMP - DED; sumW += ld || 0;
     if (lv === "error" || lv === "warn") nInc++;
   });
   /* totales (fila 3) con SUBTOTAL: respetan filtros */
@@ -172,7 +180,7 @@ function hojaNominas(wb, desde, hasta) {
     const pon = (rr, vals, fill, color, bold) => vals.forEach((v, i) => { const k = ws.getCell(rr, i + 1); k.value = v; estiloBase(k, { fill, color: color || XL.txt, bold, h: i >= 11 ? "left" : "center", wrap: i === 11 }); if (i === 2) k.numFmt = "dd/mm/yyyy"; if ([5].includes(i)) k.numFmt = "0.00"; if ([6, 7, 8, 9].includes(i)) k.numFmt = '#,##0.00 "€"'; });
     rp.filas.forEach(f => {
       const incF = f.fecha ? (f.jornadas || []).flatMap(id => { const jj = getJornada(id); return jj ? incDe(jj).filter(x => !x.marca) : []; }) : f.mensual ? [] : [{ nivel: "warn", txt: f.horas > 0 ? `Pagadas ${fmtH(f.horas)} más de las registradas` : `Registradas ${fmtH(-f.horas)} más de las pagadas` }];
-      pon(r, [per, e, f.fecha ? xlDate(f.fecha) : null, f.fecha ? DIAS[parseISO(f.fecha).getDay()] : f.mensual ? "Sueldo del mes" : "Ajuste de nómina", f.fecha ? [...new Set(f.turnos)].join(" + ") : "", f.horas, f.devengo, f.ss, f.irpf, f.liquido, n.estado, incTxt(incF), f.mensual ? "Sin horas registradas" : f.ajuste ? (f.horas > 0 ? "Horas pagadas no registradas" : "Horas registradas no pagadas en esta nómina") : ""], f.ajuste ? XL.libre : XL.bg, f.ajuste ? XL.gris : XL.txt);
+      pon(r, [per, e, f.fecha ? xlDate(f.fecha) : null, f.fecha ? DIAS[parseISO(f.fecha).getDay()] : f.mensual ? "Sueldo del mes" : "Ajuste de nómina", f.fecha ? [...new Set(f.turnos)].join(" + ") : "", f.horas, f.devengo, f.ss, f.irpf, f.liquido, n.estado, incTxt(incF), f.mensual ? "Sueldo fijo: no va por días" : f.ajuste ? (f.horas > 0 ? "Horas pagadas no registradas" : "Horas registradas no pagadas en esta nómina") : ""], f.ajuste ? XL.libre : XL.bg, f.ajuste ? XL.gris : XL.txt);
       pintaInc(ws.getCell(r, 12), incF);
       TH += f.horas; TD += f.devengo; TS += f.ss; TI += f.irpf; TL += f.liquido; r++;
     });
@@ -221,14 +229,14 @@ function construirLibro(desde, hasta) {
   for (let r = 1; r <= 30 + meses.length; r++) for (let c = 1; c <= 10; c++) res.getCell(r, c).fill = xlFill(XL.bg);
   res.getRow(1).height = 32;
   res.getCell("A1").value = { richText: [{ text: "📊  ", font: { size: 20, color: { argb: XL.titulo2 } } }, { text: "RESUMEN GENERAL ", font: { name: "Arial", size: 20, bold: true, color: { argb: XL.titulo } } }, { text: `· ${nombreMes(desde)} – ${nombreMes(hasta)}`, font: { name: "Arial", size: 17, bold: true, color: { argb: XL.titulo2 } } }] };
-  res.getCell("A2").value = "Los totales se leen de cada hoja mensual (fila 3). «Cobrado» = líquido de las nóminas cobradas del mes; «Pendiente» = neto estimado de las jornadas sin nómina.";
+  res.getCell("A2").value = "Los totales se leen de cada hoja mensual (fila 3). «Cobrado» = líquido de las nóminas cobradas del mes; «Pendiente» = neto estimado de las jornadas y sueldos mensuales sin nómina.";
   res.getCell("A2").font = { name: "Arial", size: 10, italic: true, color: { argb: XL.nota } };
   ["Mes", "Jornadas", "Horas", "Horas extras", "Importe bruto (€)", "Deducciones (€)", "Neto estimado (€)", "Nóminas cobradas (€)", "Pendiente (€)", "Días con incidencias"].forEach((t, i) => { const k = res.getCell(4, i + 1); k.value = t; k.fill = xlFill(XL.head); k.font = { name: "Arial", size: 10, bold: true, color: { argb: XL.txt } }; k.alignment = { horizontal: "center", vertical: "middle", wrapText: true }; k.border = xlBorde(XL.borde); });
   res.getRow(4).height = 36;
   let T = { j: 0, h: 0, x: 0, b: 0, d: 0, n: 0, c: 0, p: 0 };
   info.forEach((s, i) => {
     const r = 5 + i, js = S.jornadas.filter(j => mesDe(j.fecha) === s.m), q = `'${s.nombre}'`;
-    const cob = S.nominas.filter(n => mesDe(n.desde) === s.m && n.estado === "Cobrada").reduce((a, n) => a + num(n.liquidoReal ?? n.liquido), 0), pen = js.filter(j => !j.nominaId).reduce((a, j) => a + j.netoEstimado, 0);
+    const cob = S.nominas.filter(n => mesDe(n.desde) === s.m && n.estado === "Cobrada").reduce((a, n) => a + num(n.liquidoReal ?? n.liquido), 0), pen = totalesMes(s.m).P;
     const v = [[s.nombre.split(" ")[0] + (s.nombre.includes(" ") ? " " + s.nombre.split(" ")[1] : ""), null], [{ formula: `COUNTIF(${q}!${CL("horas")}${s.R0}:${CL("horas")}${s.RL},">0")`, result: js.length }, "0"], [{ formula: `${q}!${CL("horas")}3`, result: s.sumK }, "0.00"], [{ formula: `${q}!${CL("extra")}3`, result: s.sumL }, "0.00"], [{ formula: `${q}!${CL("importe")}3`, result: s.sumN }, '#,##0.00 "€"'], [{ formula: `${q}!${CL("ded")}3`, result: s.sumS }, '#,##0.00 "€"'], [{ formula: `${q}!${CL("neto")}3`, result: s.sumT }, '#,##0.00 "€"'], [r2(cob), '#,##0.00 "€"'], [r2(pen), '#,##0.00 "€"'], [s.nInc, "0"]];
     v.forEach(([val, fmt], c) => { const k = res.getCell(r, c + 1); k.value = val; estiloBase(k, { color: c === 0 ? XL.titulo : (c === 7 || c === 8 ? XL.azul : c === 9 && s.nInc ? XL.warnTxt : XL.txt), bold: c === 0, h: c === 0 ? "left" : "center" }); if (fmt) k.numFmt = fmt; });
     T.j += js.length; T.h += s.sumK; T.x += s.sumL; T.b += s.sumN; T.d += s.sumS; T.n += s.sumT; T.c += cob; T.p += pen; T.i = (T.i || 0) + s.nInc;
@@ -256,7 +264,7 @@ async function exportarExcel(desde, hasta) {
   } catch (e) { console.error(e); toast("No se pudo crear el Excel: " + e.message, "err"); }
 }
 function dialogoExcel() {
-  const ms = [...new Set(S.jornadas.map(j => mesDe(j.fecha)))].sort();
+  const ms = mesesConDatos();
   const d = ms[0] || mesDe(hoyISO()), h = ms[ms.length - 1] || mesDe(hoyISO());
   modal("Exportar a Excel", `<div class="form"><p class="hint">Se genera un libro como tu «Control Laboral»: <b>RESUMEN GENERAL</b>, una hoja por mes (semanas y días, turnos, horas, importes), <b>NÓMINAS</b> repartidas por día, <b>CONTRATOS</b> (alta/baja SSS), <b>INCIDENCIAS</b> y <b>CONFIG</b>. Hotel y Servicio van en colores distintos y se filtran; lo que no cuadra sale resaltado en la columna «Incidencias», antes de «Observaciones».</p>
     <div class="g2"><label>Desde<input type="month" id="xl-d" value="${d}"></label><label>Hasta<input type="month" id="xl-h" value="${h}"></label></div>

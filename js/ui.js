@@ -58,8 +58,8 @@ function filaDia(iso, j, multi) {
   return `<div class="dia${j ? " tpb-" + tp : " libre"}${hoy ? " hoy" : ""}${fin ? " fin" : ""}${lv ? " inc-" + lv : ""}" data-fecha="${iso}" ${j ? `data-jid="${j.id}"` : ""}>
     <button class="dia-f" data-act="${j ? "ed-jornada" : "nueva-dia"}" data-fecha="${iso}" ${j ? `data-id="${j.id}"` : ""}><b>${DIAS_C[dow]}</b><span>${iso.slice(8)}</span></button>
     <div class="dia-m"><select class="turno-sel${t ? " t-" + t.tipo : ""}" data-fecha="${iso}" ${j ? `data-jid="${j.id}"` : ""} aria-label="Turno del ${fechaDMY(iso)}">${opcionesTurno(j)}</select>
-      ${sub ? `<small>${sub}${j && j.estadoCobro === "Cobrada" ? ' · <span class="ok">cobrada ✓</span>' : ""}</small>` : ""}</div>
-    <div class="dia-n">${j ? `<b>${fmtNum(j.horasTotales)} h</b><span>${money(j.brutoEstimado)}</span>` : ""}${lv && lv !== "info" ? `<button class="incb ${lv}" data-act="ver-inc" data-id="${j.id}" title="${esc(inc.map(x => x.txt).join(" · "))}">${lv === "error" ? "⛔" : "⚠️"} ${inc.length}</button>` : ""}</div>
+      ${!j && contratosLibres(iso).length ? `<small>🌴 Día libre · ${esc(contratosLibres(iso).map(c => getEtt(c.ettId)?.nombre || "").join(", "))}</small>` : ""}${sub ? `<small>${sub}${j && j.estadoCobro === "Cobrada" ? ' · <span class="ok">cobrada ✓</span>' : ""}</small>` : ""}</div>
+    <div class="dia-n">${j ? `<b>${fmtNum(j.horasTotales)} h</b><span>${contratoMensualDe(j) ? (importePropio(j) ? "+ " + money(importePropio(j)) : "sueldo mes") : money(j.brutoEstimado)}</span>` : ""}${lv && lv !== "info" ? `<button class="incb ${lv}" data-act="ver-inc" data-id="${j.id}" title="${esc(inc.map(x => x.txt).join(" · "))}">${lv === "error" ? "⛔" : "⚠️"} ${inc.length}</button>` : ""}</div>
     ${j ? `<div class="dia-a"><button class="mini del" data-act="dia-borrar" data-id="${j.id}" title="Eliminar este turno del día" aria-label="Eliminar el turno del ${fechaDMY(iso)}">🗑</button>` : ""}${!multi && j ? `<button class="mini" data-act="nueva-dia" data-fecha="${iso}" title="Añadir otra jornada este día" aria-label="Añadir otra jornada">＋</button>` : ""}${j ? "</div>" : ""}
   </div>`;
 }
@@ -70,18 +70,17 @@ function eliminarJornada(j) {
   guardar(); render();
 }
 function chipNominaSemana(js) {
+  js = js.filter(j => j.nominaId || !contratoMensualDe(j));   // el sueldo mensual tiene su propia línea
   if (!js.length) return "";
   const ids = [...new Set(js.map(j => j.nominaId))];
   if (ids.length === 1 && ids[0]) { const n = getNomina(ids[0]); if (n) return `<button class="chip ${n.estado === "Cobrada" ? "ok" : "warn"}" data-act="ver-nomina" data-id="${n.id}">Nómina ${n.estado === "Cobrada" ? "✓" : "⏳"} ${money(n.liquidoReal ?? n.liquido)}</button>`; }
-  if (ids.every(i => !i)) return `<button class="chip bad" data-act="nueva-nomina-sem" data-fecha="${js[0].fecha}" data-ett="${js[0].ettId}" data-ct="${contratoMensualDe(js[0])?.id || ""}">Sin nómina · registrar</button>`;
+  if (ids.every(i => !i)) return `<button class="chip bad" data-act="nueva-nomina-sem" data-fecha="${js[0].fecha}" data-ett="${js[0].ettId}" data-ct="">Sin nómina · registrar</button>`;
   return `<span class="chip warn">Nómina parcial</span>`;
 }
 function vistaRegistro() {
   const ym = ui.mes, sem = semanasDelMes(ym);
-  const del = S.jornadas.filter(j => mesDe(j.fecha) === ym);
-  const H = del.reduce((a, j) => a + j.horasTotales, 0), B = del.reduce((a, j) => a + j.brutoEstimado, 0), N = del.reduce((a, j) => a + j.netoEstimado, 0);
+  const { js: del, H, B, N, P: pend } = totalesMes(ym);
   const cobr = S.nominas.filter(n => mesDe(n.desde) === ym && n.estado === "Cobrada").reduce((a, n) => a + num(n.liquidoReal ?? n.liquido), 0);
-  const pend = del.filter(j => !j.nominaId).reduce((a, j) => a + j.netoEstimado, 0);
   const multiEtt = S.etts.filter(e => e.activa !== false).length > 1;
   let h = `<div class="mes-nav"><button class="icon" data-act="mes" data-d="-1" aria-label="Mes anterior">‹</button><div><h2>${nombreMes(ym)}</h2></div><button class="icon" data-act="mes" data-d="1" aria-label="Mes siguiente">›</button><button class="chip" data-act="mes-hoy">Hoy</button></div>
   <div class="tiles"><div class="tile"><span>Horas</span><b>${fmtNum(H)}</b></div><div class="tile"><span>Bruto</span><b>${money(B)}</b></div><div class="tile"><span>Neto estimado</span><b>${money(N)}</b></div><div class="tile ok"><span>Cobrado (nóminas)</span><b>${money(cobr)}</b></div><div class="tile warn"><span>Pendiente</span><b>${money(pend)}</b></div></div>`;
@@ -91,10 +90,11 @@ function vistaRegistro() {
   h += `<div class="filtros"><button class="chip${!ft ? " sel" : ""}" data-act="filtro-tipo" data-v="">Todo</button>${Object.entries(TIPOS_TRABAJO).map(([k, v]) => `<button class="chip tpc tp-${k}${ft === k ? " sel" : ""}" data-act="filtro-tipo" data-v="${k}">${v.ico} ${k}</button>`).join("")}<button class="chip${ui.soloInc ? " sel bad" : ""}" data-act="filtro-inc">⚠ Con incidencias${nInc ? " (" + nInc + ")" : ""}</button></div>`;
   if (nInc) h += `<div class="alert warn">⚠ ${nInc} día${nInc > 1 ? "s" : ""} de este mes no cuadra${nInc > 1 ? "n" : ""} con el contrato, la SSS o las nóminas. Toca el aviso de cada día o ve a <b>Revisión</b>.</div>`;
   const pasa = j => (!ft || tipoDe(j) === ft) && (!ui.soloInc || ["error", "warn"].includes(nivelMax(incDe(j))));
+  if (!filtrando) h += lineaSueldo(ym);
   sem.forEach(s => {
     const js = s.dias.flatMap(d => jornadasDia(d)).filter(pasa);
     if (filtrando && !js.length) return;
-    const hs = js.reduce((a, j) => a + j.horasTotales, 0), bs = js.reduce((a, j) => a + j.brutoEstimado, 0);
+    const hs = js.reduce((a, j) => a + j.horasTotales, 0), bs = js.reduce((a, j) => a + importePropio(j), 0);
     h += `<section class="semana"><header><div><b>Semana ${s.n}</b><span>${rangoTxt(s.desde, s.hasta)}</span></div><div class="sem-t"><b>${fmtNum(hs)} h</b><span>${money(bs)}</span></div>${chipNominaSemana(js)}</header>`;
     s.dias.forEach(d => { const jd = jornadasDia(d).filter(pasa); if (!jd.length) { if (!filtrando) h += filaDia(d, null, false); } else jd.forEach((j, i) => h += filaDia(d, j, jd.length > 1 && i < jd.length - 1)); });
     h += `</section>`;
@@ -165,7 +165,7 @@ function abrirEditor(j, iso, preset) {
     <div class="row end">${nueva ? "" : `<button class="btn danger ghost" data-act="ed-borrar">Eliminar</button>`}<button class="btn" data-act="ed-guardar">Guardar</button></div>
   </div>`);
   ui.ed = { j, nueva, base };
-  const calc = () => { leerEditor(); const p = recalcular({ ...ui.ed.base }), ip = $('[data-f="precioHora"]', $("#ed")), men = !!contratoMensualDe(p); ip.disabled = men; ip.placeholder = pistaPrecio(p); $("#ed-precio").textContent = men ? "Este día va con sueldo mensual: el importe se cambia en el contrato." : "Solo para esta jornada. Vacío = el precio del contrato o del servicio." + (p.nominaId ? " La nómina ya registrada no cambia sola: ábrela y pulsa Recalcular." : ""); $("#ed-calc").innerHTML = `<b>${fmtNum(p.horasTotales)} h</b> · bruto ${money(p.brutoEstimado)} · deducciones ${money(p.deducciones)} · <b>neto ${money(p.netoEstimado)}</b> <small>(${notaTarifa(p)})</small>`; };
+  const calc = () => { leerEditor(); const p = recalcular({ ...ui.ed.base }), ip = $('[data-f="precioHora"]', $("#ed")), men = !!contratoMensualDe(p); ip.disabled = men; ip.placeholder = pistaPrecio(p); $("#ed-precio").textContent = men ? "Este día va con sueldo mensual: el importe se cambia en el contrato." : "Solo para esta jornada. Vacío = el precio del contrato o del servicio." + (p.nominaId ? " La nómina ya registrada no cambia sola: ábrela y pulsa Recalcular." : ""); $("#ed-calc").innerHTML = `<b>${fmtNum(p.horasTotales)} h</b> ${men ? ` · ${notaTarifa(p)}, que se ve al principio del mes` : ` · bruto ${money(p.brutoEstimado)} · deducciones ${money(p.deducciones)} · <b>neto ${money(p.netoEstimado)}</b> <small>(${notaTarifa(p)})</small>`}`; };
   ui.ed.calc = calc; calc();
 }
 function leerEditor() {
@@ -183,9 +183,9 @@ function leerEditor() {
 function vistaNominas() {
   const lista = [...S.nominas].sort((a, b) => b.desde.localeCompare(a.desde) || (b.createdAt || "").localeCompare(a.createdAt || ""));
   let h = `<div class="bar"><h2>Nóminas por día</h2><button class="btn" data-act="nueva-nomina">＋ Nueva nómina</button></div>
-  <p class="hint">Cada nómina cubre un tramo de la semana (lunes–domingo, cortado a fin de mes) y se reparte por días según las horas registradas.</p>`;
+  <p class="hint">Cada nómina cubre un tramo de la semana (lunes–domingo, cortado a fin de mes) y se reparte por días según las horas registradas. La de un sueldo mensual cubre el mes entero.</p>`;
   const sin = pendientesNomina();
-  if (sin.length) h += `<div class="alert info"><b>Períodos con jornadas sin nómina</b>${sin.map(a => `<div class="row sp"><span>${rangoTxt(a.s.desde, a.s.hasta)} · ${esc(getEtt(a.ett)?.nombre || "")} · ${a.n} jornadas · ${fmtH(a.h)}</span><button class="chip" data-act="nueva-nomina-sem" data-ett="${a.ett}" data-fecha="${a.s.desde}" data-ct="${a.s.ct || ""}">Registrar</button></div>`).join("")}</div>`;
+  if (sin.length) h += `<div class="alert info"><b>Períodos sin nómina</b>${sin.map(a => `<div class="row sp"><span>${rangoTxt(a.s.desde, a.s.hasta)} · ${esc(getEtt(a.ett)?.nombre || "")} · ${a.s.ct ? "sueldo mensual" : `${a.n} jornadas · ${fmtH(a.h)}`}</span><button class="chip" data-act="nueva-nomina-sem" data-ett="${a.ett}" data-fecha="${a.s.desde}" data-ct="${a.s.ct || ""}">Registrar</button></div>`).join("")}</div>`;
   if (!lista.length) h += `<div class="empty">Todavía no hay nóminas registradas.</div>`;
   let mes = "";
   lista.forEach(n => {
@@ -202,14 +202,14 @@ function vistaNominas() {
 function pendientesNomina() {
   const m = new Map();
   S.jornadas.filter(tocaNomina).forEach(j => { const s = periodoNomina(j), k = j.ettId + "|" + s.desde + "|" + (s.ct || ""); const a = m.get(k) || { ett: j.ettId, s, h: 0, n: 0 }; a.h += j.horasTotales; a.n++; m.set(k, a); });
-  return [...m.values()].sort((a, b) => b.s.desde.localeCompare(a.s.desde)).slice(0, 12);
+  return [...m.values(), ...sueldosSinNomina()].sort((a, b) => b.s.desde.localeCompare(a.s.desde)).slice(0, 12);
 }
 function verNomina(id) {
   const n = getNomina(id); if (!n) return;
   resolverNomina(n);
   const r = repartoDias(n), e = getEtt(n.ettId);
   const filas = r.filas.map(f => f.ajuste
-    ? `<tr class="aj"><td colspan="2">${f.mensual ? "Sueldo del mes" : "Ajuste de nómina"}<br><small>${f.mensual ? "sin horas registradas" : f.horas > 0 ? "horas pagadas no registradas" : "horas registradas no pagadas en esta nómina"}</small></td><td>${fmtNum(f.horas)}</td><td>${moneyN(f.devengo)}</td><td>${moneyN(f.ss + f.irpf)}</td><td>${moneyN(f.liquido)}</td></tr>`
+    ? `<tr class="aj"><td colspan="2">${f.mensual ? "Sueldo del mes" : "Ajuste de nómina"}<br><small>${f.mensual ? "cantidad fija, no va por días" : f.horas > 0 ? "horas pagadas no registradas" : "horas registradas no pagadas en esta nómina"}</small></td><td>${fmtNum(f.horas)}</td><td>${moneyN(f.devengo)}</td><td>${moneyN(f.ss + f.irpf)}</td><td>${moneyN(f.liquido)}</td></tr>`
     : `<tr><td>${fechaCorta(f.fecha)}</td><td>${esc([...new Set(f.turnos)].join(" + "))}</td><td>${fmtNum(f.horas)}</td><td>${moneyN(f.devengo)}</td><td>${moneyN(f.ss + f.irpf)}</td><td><b>${moneyN(f.liquido)}</b></td></tr>`).join("");
   const T = r.filas.reduce((a, f) => ({ h: a.h + f.horas, d: a.d + f.devengo, x: a.x + f.ss + f.irpf, l: a.l + f.liquido }), { h: 0, d: 0, x: 0, l: 0 });
   modal(`Nómina ${rangoTxt(n.desde, n.hasta)}`, `
@@ -283,18 +283,18 @@ function refrescarResumenNomina() {
    RESUMEN
    ============================================================ */
 function vistaResumen() {
-  const meses = [...new Set(S.jornadas.map(j => mesDe(j.fecha)))].sort().reverse();
+  const meses = mesesConDatos().reverse();
   let tH = 0, tB = 0, tN = 0, tC = 0, tP = 0;
   const filas = meses.map(m => {
-    const js = S.jornadas.filter(j => mesDe(j.fecha) === m), H = js.reduce((a, j) => a + j.horasTotales, 0), B = js.reduce((a, j) => a + j.brutoEstimado, 0), N = js.reduce((a, j) => a + j.netoEstimado, 0);
-    const C = S.nominas.filter(n => mesDe(n.desde) === m && n.estado === "Cobrada").reduce((a, n) => a + num(n.liquidoReal ?? n.liquido), 0), P = js.filter(j => !j.nominaId).reduce((a, j) => a + j.netoEstimado, 0);
+    const { H, B, N, P } = totalesMes(m);
+    const C = S.nominas.filter(n => mesDe(n.desde) === m && n.estado === "Cobrada").reduce((a, n) => a + num(n.liquidoReal ?? n.liquido), 0);
     tH += H; tB += B; tN += N; tC += C; tP += P;
     return `<tr data-act="ir-mes" data-mes="${m}"><td>${nombreMes(m)}</td><td>${fmtNum(H)}</td><td>${moneyN(B)}</td><td>${moneyN(N)}</td><td>${moneyN(C)}</td><td>${moneyN(P)}</td></tr>`;
   }).join("");
   return `<div class="bar"><h2>Resumen general</h2><button class="btn" data-act="exportar-excel">⬇ Exportar Excel</button></div>
   <div class="tw"><table class="t clic"><thead><tr><th>Mes</th><th>Horas</th><th>Bruto</th><th>Neto est.</th><th>Cobrado</th><th>Pendiente</th></tr></thead><tbody>${filas || `<tr><td colspan="6">Sin datos</td></tr>`}</tbody>
   <tfoot><tr><td>Total</td><td>${fmtNum(tH)}</td><td>${moneyN(tB)}</td><td>${moneyN(tN)}</td><td>${moneyN(tC)}</td><td>${moneyN(tP)}</td></tr></tfoot></table></div>
-  <p class="hint">“Cobrado” suma el líquido de las nóminas cobradas del mes. “Pendiente” es el neto estimado de las jornadas que aún no tienen nómina.</p>
+  <p class="hint">“Cobrado” suma el líquido de las nóminas cobradas del mes. “Pendiente” es el neto estimado de las jornadas y los sueldos mensuales que aún no tienen nómina.</p>
   <div class="row"><button class="btn ghost" data-act="backup-exp">Copia de seguridad (JSON)</button><button class="btn ghost" data-act="backup-imp">Importar backup</button><input type="file" id="file-imp" accept=".json,application/json" hidden></div>`;
 }
 

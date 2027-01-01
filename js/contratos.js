@@ -214,7 +214,7 @@ function ponCuota(j, bruto, base, ded) {
 }
 /* parte del sueldo que toca a una jornada (por horas, entre las del mes) */
 function cuotaMensual(j, c) {
-  const ym = mesDe(j.fecha), M = calcMensual(c, ym);
+  const ym = mesDe(j.fecha), M = sueldoDe(c, ym);
   const H = S.jornadas.filter(x => x.id !== j.id && mesDe(x.fecha) === ym && contratoDe(x) === c).reduce((a, x) => a + num(x.horasTotales), 0) + num(j.horasTotales);
   const k = H ? num(j.horasTotales) / H : 0; ponCuota(j, r2(M.bruto * k), r2(M.base * k), r2(M.ded.total * k));
 }
@@ -224,17 +224,17 @@ function repartirMensuales() {
   const g = new Map();
   S.jornadas.forEach(j => { const c = contratoMensualDe(j); if (!c) return; const k = c.id + "|" + mesDe(j.fecha); (g.get(k) || g.set(k, { c, ym: mesDe(j.fecha), js: [] }).get(k)).js.push(j); });
   g.forEach(({ c, ym, js }) => {
-    const M = calcMensual(c, ym), H = js.reduce((a, j) => a + num(j.horasTotales), 0); let h = 0, pb = 0, ps = 0, pd = 0;
+    const M = sueldoDe(c, ym), H = js.reduce((a, j) => a + num(j.horasTotales), 0); let h = 0, pb = 0, ps = 0, pd = 0;
     js.sort((a, b) => a.fecha.localeCompare(b.fecha)).forEach(j => {
       h += num(j.horasTotales); const k = H ? h / H : 0, b = r2(M.bruto * k), s = r2(M.base * k), d = r2(M.ded.total * k);
       ponCuota(j, r2(b - pb), r2(s - ps), r2(d - pd)); pb = b; ps = s; pd = d;
     });
   });
 }
-const notaTarifa = j => contratoMensualDe(j) ? "parte del sueldo mensual, repartido por horas" : fmtNum(j.tarifaAplicada, 3) + " €/h" + (precioPropio(j) ? ", precio de esta jornada" : "");
+const notaTarifa = j => contratoMensualDe(j) ? "va dentro del sueldo mensual" : fmtNum(j.tarifaAplicada, 3) + " €/h" + (precioPropio(j) ? ", precio de esta jornada" : "");
 /* período de nómina de una jornada: el mes si el contrato es mensual, la semana si es por horas */
 function periodoNomina(j) { const c = contratoMensualDe(j); return c ? { ...periodoMensual(c, mesDe(j.fecha)), ct: c.id } : semanaDe(j.fecha); }
-const tocaNomina = j => !j.nominaId && (contratoMensualDe(j) ? periodoNomina(j).hasta < hoyISO() : j.fecha < addDays(hoyISO(), -6));
+const tocaNomina = j => !j.nominaId && !contratoMensualDe(j) && j.fecha < addDays(hoyISO(), -6);   // los sueldos mensuales van por sueldosSinNomina()
 
 /* ---- nómina: líneas según el precio de cada contrato ---- */
 function lineasPorPrecio(nf, js, srv) {
@@ -397,4 +397,88 @@ Object.assign(ACT, {
   },
   "filtro-tipo"(a) { ui.filtroTipo = a.dataset.v || ""; render(); },
   "filtro-inc"() { ui.soloInc = !ui.soloInc; render(); }
+});
+
+/* ------------------------------------------------------------
+   v2.5 — sueldo mensual como línea propia del mes (Registro) y días libres del contrato.
+   El sueldo no depende de las jornadas: cuenta aunque no haya ninguna y se muestra una sola vez.
+   ------------------------------------------------------------ */
+const nominaDelSueldo = (c, ym) => (S.nominas || []).find(n => n.contratoId === c.id && mesDe(n.desde) === ym);
+/* lo que vale el mes: la nómina recibida si ya está puesta; si no, lo que dice el contrato */
+function sueldoDe(c, ym) {
+  const M = calcMensual(c, ym), n = nominaDelSueldo(c, ym); if (!n) return M;
+  return { ...M, lineas: n.lineas, bruto: num(n.bruto), base: num(n.baseCot), ded: { items: n.deds || [], total: num(n.totalDed) }, neto: num(n.liquido), nom: n };
+}
+function sueldosMes(ym) {
+  const a = `${ym}-01`, b = finMes(ym);
+  return (S.contratos || []).filter(c => esMensual(c) && num(c.brutoMes) > 0 && (!c.desde || c.desde <= b) && (!c.hasta || c.hasta >= a)).map(c => {
+    const js = S.jornadas.filter(j => mesDe(j.fecha) === ym && contratoDe(j) === c), M = sueldoDe(c, ym), h = js.reduce((t, j) => t + num(j.horasTotales), 0);
+    return { c, js, M, h, nom: M.nom, pagado: !!M.nom || (js.length > 0 && js.every(j => j.nominaId)), ...periodoMensual(c, ym) };
+  });
+}
+/* totales de un mes: jornadas + sueldos que no tienen horas entre las que repartirse */
+function totalesMes(ym) {
+  const js = S.jornadas.filter(j => mesDe(j.fecha) === ym), ss = sueldosMes(ym), sum = (l, k) => l.reduce((a, j) => a + num(j[k]), 0);
+  const T = { js, sueldos: ss, H: sum(js, "horasTotales"), B: sum(js, "brutoEstimado"), N: sum(js, "netoEstimado"), P: sum(js.filter(j => !j.nominaId && !contratoMensualDe(j)), "netoEstimado") };
+  ss.forEach(s => { const solo = !(s.h > 0); if (solo) { T.B += s.M.bruto; T.N += s.M.neto; } if (!s.pagado) T.P += sum(s.js, "netoEstimado") + (solo ? s.M.neto : 0); });
+  return T;
+}
+/* meses con sueldo de un contrato, hasta el actual */
+function mesesSueldo(c) {
+  const ini = c.desde || S.jornadas.filter(j => contratoDe(j) === c).map(j => j.fecha).sort()[0], fin = c.hasta && c.hasta < hoyISO() ? c.hasta : hoyISO(), l = [];
+  if (ini && esMensual(c) && num(c.brutoMes) > 0) for (let m = mesDe(ini); m <= mesDe(fin) && l.length < 600; m = addMeses(m, 1)) l.push(m);
+  return l;
+}
+const mesesConDatos = () => [...new Set([...S.jornadas.map(j => mesDe(j.fecha)), ...(S.contratos || []).flatMap(mesesSueldo)])].sort();
+/* meses ya terminados de sueldo mensual sin nómina */
+const sueldosSinNomina = () => [...new Set((S.contratos || []).flatMap(mesesSueldo))].flatMap(sueldosMes).filter(s => !s.pagado && s.hasta < hoyISO())
+  .map(s => ({ ett: s.c.ettId, s: { desde: s.desde, hasta: s.hasta, ct: s.c.id }, h: s.h, n: s.js.length }));
+/* importe que aporta la jornada aparte del sueldo (dietas y propinas) */
+const importePropio = j => contratoMensualDe(j) ? r2(num(j.dietas) + num(j.propinas)) : j.brutoEstimado;
+
+const libresDe = (c, ym) => (c.libres || []).filter(f => cubre(c, f) && (!ym || mesDe(f) === ym));
+const contratosLibres = iso => (S.contratos || []).filter(c => esMensual(c) && cubre(c, iso) && (c.libres || []).includes(iso));
+const nomSueldo = c => [getEtt(c.ettId)?.nombre, getServ(c.servicioId)?.nombre, c.numero ? "Nº " + c.numero : ""].filter(Boolean).join(" · ");
+function lineaSueldo(ym) {
+  const ss = sueldosMes(ym);
+  return `<section class="semana sueldo"><header><div><b>Sueldo mensual</b><span>Contratos con un bruto fijo al mes</span></div><button class="chip" data-act="sueldo-nuevo">＋ Contrato mensual</button></header>` + ss.map(s => {
+    const { c, M, nom } = s, lib = libresDe(c, ym).length, trab = new Set(s.js.map(j => j.fecha)).size, comp = r2(M.bruto - num(M.lineas[0]?.importe));
+    return `<div class="sue" data-ct="${c.id}"><div class="sue-t"><div><b><i class="dot" style="background:${getEtt(c.ettId)?.color || "#8a2be2"}"></i>${esc(nomSueldo(c))}</b><small>${c.desde ? fechaDMY(c.desde) : "…"} → ${c.hasta ? fechaDMY(c.hasta) : "indefinido"}${M.dias < M.total ? ` · este mes ${M.dias} de ${M.total} días` : ""}</small></div><div class="sue-n"><b>${money(M.bruto)}</b><small>bruto</small></div></div>
+      <small>${comp ? `Complementos ${money(comp)} incluidos · ` : ""}Deducciones −${money(M.ded.total)} · <b>neto ${money(M.neto)}</b>${nom ? ` · <span class="ok">según tu nómina</span>` : ""}</small>
+      <small>${s.js.length ? `${trab} día${trab === 1 ? "" : "s"} registrado${trab === 1 ? "" : "s"} (${fmtNum(s.h)} h) · ` : ""}${lib} día${lib === 1 ? "" : "s"} libre${lib === 1 ? "" : "s"}</small>
+      <div class="sue-a"><button class="chip" data-act="libres" data-id="${c.id}">📅 Días libres</button><button class="chip" data-act="contrato-ed" data-id="${c.id}">✏️ Contrato</button>${nom ? `<button class="chip ${nom.estado === "Cobrada" ? "ok" : "warn"}" data-act="nom-editar" data-id="${nom.id}">Ajustar nómina</button>` : `<button class="chip${s.hasta < hoyISO() ? " bad" : ""}" data-act="nueva-nomina-sem" data-ct="${c.id}" data-fecha="${s.desde}">Poner nómina</button>`}</div></div>`;
+  }).join("") + (ss.length ? "" : `<p class="hint sue">Ninguno este mes. Añádelo con su bruto, inicio y fin: las deducciones y los complementos se calculan solos.</p>`) + `</section>`;
+}
+/* ---- calendario de días libres ---- */
+function calendarioLibres(id, ym) {
+  const c = getContrato(id); if (!c) return; ui.cal = { id, ym };
+  modal("Días libres · " + esc(nomSueldo(c)), `<div id="cal"></div>`); pintarCalendario();
+}
+function pintarCalendario() {
+  const { id, ym } = ui.cal, c = getContrato(id), dias = +finMes(ym).slice(8), off = (parseISO(ym + "-01").getDay() + 6) % 7, lib = new Set(c.libres || []);
+  const trab = new Set(S.jornadas.filter(j => mesDe(j.fecha) === ym && contratoDe(j) === c).map(j => j.fecha));
+  let g = ""; for (let i = 0; i < off; i++) g += `<span></span>`;
+  for (let d = 1; d <= dias; d++) { const f = `${ym}-${String(d).padStart(2, "0")}`, on = lib.has(f) && cubre(c, f);
+    g += `<button class="cal-d${on ? " on" : ""}${trab.has(f) ? " trab" : ""}" data-act="libre-dia" data-f="${f}" aria-pressed="${on}" aria-label="${fechaDMY(f)}${on ? ", libre" : ""}${trab.has(f) ? ", con turno" : ""}"${cubre(c, f) ? "" : " disabled"}>${d}</button>`; }
+  const n = libresDe(c, ym).length;
+  $("#cal").innerHTML = `<div class="mes-nav"><button class="icon" data-act="libre-mes" data-d="-1" aria-label="Mes anterior"${c.desde && ym <= mesDe(c.desde) ? " disabled" : ""}>‹</button><div><h2>${nombreMes(ym)}</h2></div><button class="icon" data-act="libre-mes" data-d="1" aria-label="Mes siguiente"${c.hasta && ym >= mesDe(c.hasta) ? " disabled" : ""}>›</button></div>
+    <div class="cal">${[1, 2, 3, 4, 5, 6, 0].map(d => `<button class="cal-h" data-act="libre-col" data-d="${d}" aria-label="Marcar o quitar todos los ${DIAS[d]}">${DIAS_C[d]}</button>`).join("")}${g}</div>
+    <p class="hint"><b>${n} día${n === 1 ? "" : "s"} libre${n === 1 ? "" : "s"}</b> este mes. Toca un día para marcarlo o quitarlo, o el nombre del día (${DIAS_C[1]}, ${DIAS_C[2]}…) para toda la columna. El punto indica un turno registrado. Los días libres no cambian el sueldo.</p>
+    <div class="row end"><button class="btn" data-act="cerrar">Listo</button></div>`;
+}
+function marcarLibres(fs, on) {
+  const c = getContrato(ui.cal.id), s = new Set(c.libres || []); fs.forEach(f => on ? s.add(f) : s.delete(f));
+  c.libres = [...s].sort(); guardar(); render(); pintarCalendario();
+}
+ANALISIS_EXT.push(({ addJ }) => S.jornadas.forEach(j => { const c = contratoMensualDe(j); if (c && (c.libres || []).includes(j.fecha)) addJ(j, "warn", "Hay un turno en un día marcado como libre en el contrato mensual", false, "Turno en día libre del contrato mensual"); }));
+Object.assign(ACT, {
+  "sueldo-nuevo"() { if (!S.etts.length) return toast("Primero crea una ETT en Ajustes", "err"); editarContrato(null, { modalidad: "mensual", desde: `${ui.mes}-01` }); },
+  "libres"(a) { calendarioLibres(a.dataset.id, ui.mes); },
+  "libre-mes"(a) { ui.cal.ym = addMeses(ui.cal.ym, +a.dataset.d); pintarCalendario(); },
+  "libre-dia"(a) { marcarLibres([a.dataset.f], !(getContrato(ui.cal.id).libres || []).includes(a.dataset.f)); },
+  "libre-col"(a) {
+    const { id, ym } = ui.cal, c = getContrato(id), fs = [];
+    for (let f = ym + "-01"; f <= finMes(ym); f = addDays(f, 1)) if (parseISO(f).getDay() === +a.dataset.d && cubre(c, f)) fs.push(f);
+    if (fs.length) marcarLibres(fs, !fs.every(f => (c.libres || []).includes(f)));
+  }
 });
