@@ -49,13 +49,13 @@ const diaN = f => Math.round(parseISO(f).getTime() / 864e5);
 const ANALISIS_EXT = [];
 function analizar() {
   const pj = new Map(), pc = new Map(), glob = [], hoy = hoyISO(), cs = S.contratos || [];
-  const addJ = (j, nivel, txt, marca, gen) => { const a = pj.get(j.id) || pj.set(j.id, []).get(j.id); if (!a.some(x => x.txt === txt)) a.push({ nivel, txt, marca: !!marca, gen }); };
-  const addC = (c, nivel, txt) => { const a = pc.get(c.id) || pc.set(c.id, []).get(c.id); a.push({ nivel, txt }); };
+  const addJ = (j, nivel, txt, marca, gen, clave) => { const a = pj.get(j.id) || pj.set(j.id, []).get(j.id); if (!a.some(x => x.txt === txt)) a.push({ nivel, txt, marca: !!marca, gen, clave: clave || `j|${j.id}|${nivel}|${gen || txt}` }); };
+  const addC = (c, nivel, txt) => { const a = pc.get(c.id) || pc.set(c.id, []).get(c.id); a.push({ nivel, txt, clave: `c|${c.id}|${nivel}|${txt}` }); };
   const dmy = fechaDMY;
 
   /* ETT con jornadas pero sin ningún contrato registrado */
   [...new Set(S.jornadas.map(j => j.ettId))].forEach(id => {
-    if (!cs.some(c => c.ettId === id)) glob.push({ nivel: "info", titulo: `${getEtt(id)?.nombre || "ETT"}: no hay contratos registrados`, detalle: "Añade el contrato (nº, fechas, alta y baja en la SSS) en Ajustes → Contratos para poder validar las jornadas.", accion: { t: "contrato-nuevo", ett: id } });
+    if (!cs.some(c => c.ettId === id)) glob.push({ nivel: "info", titulo: `${getEtt(id)?.nombre || "ETT"}: no hay contratos registrados`, detalle: "Añade el contrato (nº, fechas, alta y baja en la SSS) en Ajustes → Contratos para poder validar las jornadas.", accion: { t: "contrato-nuevo", ett: id }, clave: `g|sin-contratos|${id}` });
   });
 
   /* contratos */
@@ -125,15 +125,17 @@ function analizar() {
   /* nóminas: período dentro de contrato y horas pagadas = registradas */
   S.nominas.forEach(n => {
     const Hr = horasRegistradas(n), Hp = num(n.horasPagadas), per = rangoTxt(n.desde, n.hasta);
-    if (Math.abs(Hp - Hr) > 0.01) (n.jornadaIds || []).map(getJornada).filter(Boolean).forEach(j => addJ(j, "warn", `Nómina ${per}: paga ${fmtH(Hp)} y hay ${fmtH(Hr)} registradas (${Hp - Hr > 0 ? "+" : ""}${fmtNum(Hp - Hr)} h)${n.estimada ? " · estimada" : ""}`, true));
-    if (n.cuadra === false) (n.jornadaIds || []).map(getJornada).filter(Boolean).forEach(j => addJ(j, "warn", `Nómina ${per}: el desglose no cuadra con lo cobrado`, true));
+    if (Math.abs(Hp - Hr) > 0.01) (n.jornadaIds || []).map(getJornada).filter(Boolean).forEach(j => addJ(j, "warn", `Nómina ${per}: paga ${fmtH(Hp)} y hay ${fmtH(Hr)} registradas (${Hp - Hr > 0 ? "+" : ""}${fmtNum(Hp - Hr)} h)${n.estimada ? " · estimada" : ""}`, true, null, `n|${n.id}|horas|${Hp.toFixed(2)}|${Hr.toFixed(2)}`));
+    if (n.cuadra === false) (n.jornadaIds || []).map(getJornada).filter(Boolean).forEach(j => addJ(j, "warn", `Nómina ${per}: el desglose no cuadra con lo cobrado`, true, null, `n|${n.id}|cuadre|${num(n.liquidoReal).toFixed(2)}`));
     if (cs.some(c => c.ettId === n.ettId)) {
       const sin = []; for (let f = n.desde; f <= n.hasta; f = addDays(f, 1)) if (!cs.some(c => c.ettId === n.ettId && cubre(c, f))) sin.push(f);
-      if (sin.length && (n.jornadaIds || []).length) glob.push({ nivel: "warn", titulo: `Nómina ${per} · ${getEtt(n.ettId)?.nombre || ""}: ${sin.length} día(s) fuera de cualquier contrato`, detalle: `Sin contrato: ${sin.slice(0, 8).map(dmy).join(", ")}${sin.length > 8 ? "…" : ""}`, accion: { t: "nomina", id: n.id } });
+      if (sin.length && (n.jornadaIds || []).length) glob.push({ nivel: "warn", titulo: `Nómina ${per} · ${getEtt(n.ettId)?.nombre || ""}: ${sin.length} día(s) fuera de cualquier contrato`, detalle: `Sin contrato: ${sin.slice(0, 8).map(dmy).join(", ")}${sin.length > 8 ? "…" : ""}`, accion: { t: "nomina", id: n.id }, clave: `n|${n.id}|sin-contrato|${sin.join()}`, fecha: n.desde });
     }
   });
   ANALISIS_EXT.forEach(f => f({ pj, pc, glob, addJ, addC }));
-  return { pj, pc, glob };
+  /* lo borrado en Revisión deja de contar en toda la app (avisos del día, contratos, Excel) */
+  const parte = b => { const f = l => l.filter(x => estaBorrada(x.clave) === b), fm = m => new Map([...m].map(([k, l]) => [k, f(l)]).filter(([, l]) => l.length)); return { pj: fm(pj), pc: fm(pc), glob: f(glob) }; };
+  return { ...parte(false), borradas: parte(true) };
 }
 
 let _inc = null;
@@ -143,13 +145,13 @@ const incDe = j => incidencias().pj.get(j.id) || [];
 const nivelMax = l => l.some(x => x.nivel === "error") ? "error" : l.some(x => x.nivel === "warn") ? "warn" : l.length ? "info" : "";
 
 /* ítems para la pestaña Revisión (agrupados para no repetir 80 líneas) */
-function auditarContratos() {
-  const out = [], A = incidencias();
-  A.glob.forEach(g => out.push(g));
-  (S.contratos || []).forEach(c => (A.pc.get(c.id) || []).forEach(x => out.push({ nivel: x.nivel, titulo: `${etiquetaContrato(c)} (${getEtt(c.ettId)?.nombre || "?"}): ${x.txt}`, detalle: c.desde ? `Contrato ${fechaDMY(c.desde)} – ${c.hasta ? fechaDMY(c.hasta) : "indefinido"}` : "", accion: { t: "contrato", id: c.id } })));
+function auditarContratos(borradas) {
+  const out = [], A = borradas ? incidencias().borradas : incidencias();
+  A.glob.forEach(g => out.push({ ...g, claves: [g.clave], anio: (g.fecha || "").slice(0, 4) }));
+  (S.contratos || []).forEach(c => (A.pc.get(c.id) || []).forEach(x => out.push({ nivel: x.nivel, titulo: `${etiquetaContrato(c)} (${getEtt(c.ettId)?.nombre || "?"}): ${x.txt}`, detalle: c.desde ? `Contrato ${fechaDMY(c.desde)} – ${c.hasta ? fechaDMY(c.hasta) : "indefinido"}` : "", accion: { t: "contrato", id: c.id }, claves: [x.clave], anio: (c.desde || "").slice(0, 4) })));
   const g = new Map();
-  S.jornadas.slice().sort((a, b) => a.fecha.localeCompare(b.fecha)).forEach(j => (A.pj.get(j.id) || []).filter(x => !x.marca).forEach(x => { const t = x.gen || x.txt, k = x.nivel + "|" + t; const a = g.get(k) || g.set(k, { nivel: x.nivel, txt: t, js: [] }).get(k); a.js.push(j); }));
-  g.forEach(a => out.push({ nivel: a.nivel, titulo: `${a.txt} · ${a.js.length} día${a.js.length > 1 ? "s" : ""}`, detalle: a.js.slice(0, 12).map(j => fechaCorta(j.fecha)).join(", ") + (a.js.length > 12 ? "…" : ""), accion: { t: "jornada", id: a.js[0].id } }));
+  S.jornadas.slice().sort((a, b) => a.fecha.localeCompare(b.fecha)).forEach(j => (A.pj.get(j.id) || []).filter(x => !x.marca).forEach(x => { const t = x.gen || x.txt, anio = j.fecha.slice(0, 4), k = x.nivel + "|" + t + "|" + anio; const a = g.get(k) || g.set(k, { nivel: x.nivel, txt: t, anio, js: [], claves: [] }).get(k); a.js.push(j); a.claves.push(x.clave); }));
+  g.forEach(a => out.push({ nivel: a.nivel, titulo: `${a.txt} · ${a.js.length} día${a.js.length > 1 ? "s" : ""} de ${a.anio}`, claves: a.claves, anio: a.anio, detalle: a.js.slice(0, 12).map(j => fechaCorta(j.fecha)).join(", ") + (a.js.length > 12 ? "…" : ""), accion: { t: "jornada", id: a.js[0].id } }));
   return out;
 }
 

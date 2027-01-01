@@ -348,6 +348,13 @@ const ACT = {
     else if (x.t === "contrato") editarContrato(x.id); else if (x.t === "contrato-nuevo") editarContrato(null, { ettId: x.ett }); else if (x.t === "sss") verCotejoSSS();
     else if (x.t === "aplicar-turno") { const j = getJornada(x.id); aplicarTurno(j, getTurno(x.turno)); recalcular(j); guardar(); render(); toast("Turno P aplicado", "ok"); }
   },
+  "rev-borrar"(a) { const x = ui.auditCache[+a.dataset.i]; if (!x) return; borrarIncidencias([x]); guardar(); render(); toast("Incidencia borrada", "ok"); },
+  "rev-borrar-anio"(a) {
+    const y = a.dataset.anio, l = ui.auditCache.filter(x => x.anio === y); if (!l.length) return;
+    confirmar(`¿Borrar las ${l.length} incidencias de ${y}? Tus jornadas, contratos y nóminas no se tocan, y puedes restaurarlas al final de Revisión.`, () => { borrarIncidencias(l); guardar(); render(); window.scrollTo(0, 0); toast(`Incidencias de ${y} borradas`, "ok"); }, "Borrar todas");
+  },
+  "rev-restaurar"(a) { const x = ui.borradasCache[+a.dataset.i]; if (!x) return; restaurarIncidencias([x]); ui.verBorradas = true; guardar(); render(); toast("Incidencia restaurada", "ok"); },
+  "rev-restaurar-todas"() { restaurarIncidencias(ui.borradasCache); guardar(); render(); toast("Incidencias restauradas", "ok"); },
   "aplicar-p-todos"() { const P = S.turnos.find(t => t.id === "t_p" || t.codigo === "P"); confirmar(`Se cambiará el horario de todos los partidos al turno P (${turnoTexto(P)}). Las horas no cambian.`, () => { let n = 0; auditar().filter(x => x.accion?.t === "aplicar-turno").forEach(x => { const j = getJornada(x.accion.id); aplicarTurno(j, P); recalcular(j); n++; }); guardar(); render(); toast(`${n} jornadas ajustadas`, "ok"); }, "Aplicar"); },
   "pin-cfg"() { configPin(); },
   "pin-guardar": async () => {
